@@ -184,6 +184,8 @@ branch take only the single most-recently-updated run whose `base_commit` is an 
 HEAD, and prompt only if it is non-terminal or complete with HEAD advanced past that
 `base_commit`. One prompt at most, or none.
 
+**Tier line:** print one `tiers:` line, so a wrong tier shows before any work: `tiers: implement=<t> sanity=<t|mixed> fix=<t> validate=<t> test_runner=<t> (cap: <cap|none>) · review=<tier|off> (Axis 2, never capped) (advisory on this runtime)`. Resolve each per `skills/sdlc/templates/models.md`, with its role keys; collapse `sanity` to one value or `mixed`; `review=off` unless `pipeline.review_fix.enabled`.
+
 **`--resume`:** if `--resume` was passed, **read `skills/sdlc/templates/resumption.md` now**
 and follow it instead of re-initializing — reject on a `plan_hash` mismatch, reconcile
 `stages_completed` as a union with on-disk sidecars, skip stages whose sidecar shows

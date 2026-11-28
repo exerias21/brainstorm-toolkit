@@ -44,6 +44,12 @@ metadata:
    nothing changed). Read-only here: surface non-terminal and stale runs, don't
    rewrite them. `--prune-stale` and `--reconcile` below are the only mutating paths.
 
+   **Quiet time (`in_progress` runs only).** For the run the scan reports, compute minutes since
+   `run.json`'s `updated_at` and print `quiet <N>m`; at 30 or more add `STALLED?`. Use `updated_at`,
+   never file mtime — the envelope write is the heartbeat, and mtime differs by platform. A
+   `paused` run waits on a person by design, so it gets neither. `STALLED?` is separate from the
+   24-hour staleness note; both can show. Same guards as the scan, nothing polls.
+
 **`--reconcile` — backlog drift.** `TASKS.md` and the run envelopes can disagree, and
 nothing surfaced it before. Run `bash scripts/close-tasks.sh reconcile --file TASKS.md`
 (add `--apply` only after a single confirmation; without it the command writes nothing).
@@ -75,7 +81,7 @@ feature is off or `scripts/close-tasks.sh` is absent (`--no-copy-scripts` instal
    Last done: <title> (cycle: <D> days, or "unknown")
    Median cycle (last 10): <D> days  (omit if all unknown)
    Blocked reasons: <reason1> ×N · <reason2> ×M  (omit if no blocked rows)
-   Pipeline: <slug> @ <stage> (<pipeline>, in_progress 3d — reconcile)  (omit if none non-terminal)
+   Pipeline: <slug> @ <stage> (<pipeline>, in_progress 3d, quiet 12m — reconcile)  (add STALLED? at quiet 30m+; omit if none non-terminal)
    Waves: now N across L lane(s), next M  (omit if skipped; one ⚠ line per overlap)
    ```
 

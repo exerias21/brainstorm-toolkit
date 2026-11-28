@@ -120,6 +120,11 @@ Gates decided here, without opening anything further:
   queued item derives a **distinct per-item slug** (`<plan-slug>-<row-id>`, or the
   linked task-file slug) — see **Queue mode** — otherwise all its items collide on one
   `.claude/pipeline/<slug>/` envelope.
+- **Tier line:** print one `tiers:` line once the run is resolved, so a wrong tier shows before
+  any dispatch: `tiers: implement=<t> sanity=<t|mixed> fix=<t> validate=<t> test_runner=<t> (cap: <cap|none>) · review=<opus|…|off> (Axis 2, never capped)`.
+  Resolve each per `skills/sdlc/templates/models.md`; use its role keys (`test_runner`);
+  collapse the `sanity` per-focus map to one value or `mixed`; `review=off` unless
+  `pipeline.review_fix.enabled`. Print `review` apart from the capped roles — `models.cap` never lowers it.
 
 ## Queue mode (`--queue`) — attended backlog loop
 

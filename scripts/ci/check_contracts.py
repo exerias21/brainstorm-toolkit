@@ -1394,7 +1394,7 @@ BODY_BUDGET_BYTES = 18000
 BODY_BUDGET_OVERRIDES: dict[str, int] = {}
 # Critical rules that must sit inside the re-attached window: {skill path: needles}.
 BODY_CRITICAL_NEEDLES: dict[str, tuple[str, ...]] = {
-    "skills/sdlc/SKILL.md": ("no git writes", "never edits `TASKS.md`"),
+    "skills/sdlc/SKILL.md": ("no git writes", "never edits `TASKS.md`", "tiers:"),
 }
 
 

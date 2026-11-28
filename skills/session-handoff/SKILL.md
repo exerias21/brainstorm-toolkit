@@ -104,3 +104,5 @@ this session's driver with the previous one, from measurements, not impressions:
 - Re-read the note as the next session would: can it start from "First steps" with nothing
   else? Every path exists? Every sha is on the branch it names?
 - Tell the user where the note is, and the one decision still waiting on them.
+- **End the reply with the paste-ready block.** Read `references/prompt-template.md` now and fill
+  it from the note's own sections; the user pastes it into the fresh session.

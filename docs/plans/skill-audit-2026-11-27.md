@@ -134,6 +134,8 @@ unverified.
 - Pin: the description-budget check keeps its 7,500 / 600 limits.
 - Forward: `setup.sh --extras` and the `brainstorm-toolkit-extras` plugin install the six; a default install no longer does. `/flowsim` is gone from both.
 - Forward: `/session-handoff` ends with a fenced, paste-ready prompt.
+- Forward: `/sdlc` prints one `tiers:` line at Stage 0 and changes no tier - guarded by the `tiers:` needle in `scripts/ci/check_contracts.py`.
+- Pin: the per-dispatch `model: <role>=<tier> (cap: <cap|none>)` line in `skills/sdlc/templates/models.md` is unchanged.
 - Forward: `/sdlc-status` flags an `in_progress` run whose `run.json` has not changed for 30 minutes or more.
 
 ### Implementation Steps
@@ -247,21 +249,41 @@ unverified.
 
 #### Phase 2 - friction fixes
 
-6. **A tier line at run start.** At Stage 0 of `/sdlc`, and on a `/task` start, print one line
-   with each resolved role. For example:
-   `tiers: implement=sonnet sanity=sonnet test-runner=haiku review=opus (cap: none)`.
+6. **A tier line at run start.** At Stage 0 of `/sdlc`, print one line with each resolved
+   role. For example:
+   `tiers: implement=sonnet sanity=sonnet fix=sonnet validate=sonnet test_runner=haiku (cap: none) · review=opus (Axis 2, never capped)`.
+   Use the `models.md` role keys (`test_runner`, not `test-runner`). Collapse `sanity` (a per-focus map) to one value or `mixed`. Print `review` apart from the capped roles, since `models.cap` never lowers it.
+   Print `review=off` unless `pipeline.review_fix.enabled` is set.
+   `/task` resolves no tiers and dispatches no roles, so it gets no line. Its leg is dropped.
+   - **Overlays:** the Copilot and Codex `sdlc` overlays print the same line at their own Stage 0,
+     ending `(advisory on this runtime)`, matching their existing "cap is advisory" text.
+   - **Guard:** add `tiers:` to `BODY_CRITICAL_NEEDLES` for `sdlc` in `scripts/ci/check_contracts.py`,
+     so deleting the line fails CI. Its self-test covers it.
    Resolve them per `models.md`; change no tier. The line goes in the skill, not a template,
    because it must fire on runs that skip the template (premise 3). About 200 bytes in `sdlc`.
-   Files: `skills/sdlc/SKILL.md`, `skills/task/SKILL.md`, `codex/skills/sdlc/SKILL.md`, `copilot/skills/sdlc/SKILL.md`
+   Files: `skills/sdlc/SKILL.md`, `codex/skills/sdlc/SKILL.md`, `copilot/skills/sdlc/SKILL.md`, `scripts/ci/check_contracts.py`
 7. **Stalled-run flag.** `/sdlc-status` prints `quiet <N>m` for each non-terminal envelope, from
-   `run.json`'s mtime, and `STALLED?` at 30 minutes or more. It gives the same reading as
-   `lanes.sh list`'s `STALE`: nothing polls, and it is read when someone asks. The envelope
+   `run.json`'s `updated_at`, the field the shared scan in `envelope-staleness.md` already reads,
+   so no file-mtime or `stat` portability question arises.
+   - **Which runs:** only `in_progress` runs. A `paused` run waits on a person by design.
+   - **The flag:** `STALLED?` at 30 minutes or more. It is a separate word from the existing 24-hour
+     staleness note (`discipline.staleness_hours`), and both can show. Respect the
+   scan's existing guards (skip on the main branch, silent when nothing changed), and add the field to its
+   summary line `Pipeline: <slug> @ <stage> ...`. Like `lanes.sh list`'s `STALE`
+   (60 minutes for lanes), nothing polls; it is read when someone asks. The envelope
    write is the heartbeat, so `/sdlc` does not change.
    Files: `skills/sdlc-status/SKILL.md`
-8. **Handoff as a paste-ready prompt.** `/session-handoff` keeps its file and ends its reply with
-   a fenced block: "Read <handoff path>. In flight: ... Next: ... First command: ...". The
-   reply is short enough to paste into a fresh session.
-   Files: `skills/session-handoff/SKILL.md`
+8. **Handoff as a paste-ready prompt (Phase 2 step 8).** `/session-handoff` keeps its file and ends its
+   reply with a fenced block of at most 8 lines, from a fixed template:
+   `Read <path>. In flight: ... Next: ... First command: ...`.
+   - **Slots:** filled only from the note's own "In flight right now" and "First steps for the
+     next session" sections. `<path>` is the only variable: the note's `--out` path or its
+     default.
+   - **First command:** read-only (a status or read), never a git write.
+   - **One home:** the template lives in `skills/session-handoff/references/prompt-template.md`,
+     so Phase 6 step 18 can point `/sdlc-status --handoff` at the same file and swap `<path>`
+     without a second copy.
+   Files: `skills/session-handoff/SKILL.md`, `skills/session-handoff/references/prompt-template.md`
 
 #### Phase 3 - stage templates that load
 

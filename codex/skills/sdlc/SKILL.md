@@ -191,6 +191,8 @@ whose `base_commit` is an ancestor of HEAD, and prompt **only** if it's
 non-terminal OR complete with HEAD advanced past its recorded `base_commit`
 (a follow-up landed outside the pipeline). One prompt at most, or none.
 
+**Tier line:** print one `tiers:` line, so a wrong tier shows before any work: `tiers: implement=<t> sanity=<t|mixed> fix=<t> validate=<t> test_runner=<t> (cap: <cap|none>) · review=<tier|off> (Axis 2, never capped) (advisory on this runtime)`. Resolve each per `skills/sdlc/templates/models.md`, with its role keys; collapse `sanity` to one value or `mixed`; `review=off` unless `pipeline.review_fix.enabled`.
+
 ## Stage 1.5 — Sanity check
 
 **Read `skills/sdlc/templates/stage-1.5-sanity-check.md` now** and run it inline (sequential
