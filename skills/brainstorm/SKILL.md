@@ -6,7 +6,7 @@ description: >
   `plans/`. Use whenever the user says /brainstorm, mentions "brainstorm", "let's think through",
   "I have an idea", "what if we", "how should we approach", "let's explore", or wants to ideate
   on a feature or change before jumping into code.
-argument-hint: "[topic] [--vet light|deep|ultra|none] - optional: topic + multi-agent vet mode"
+argument-hint: "[topic] [--vet light|deep|ultra|none] [--grill] - optional: topic, multi-agent vet mode, relentless interview"
 metadata:
   brainstorm-toolkit-applies-to: claude copilot codex
 ---
@@ -50,6 +50,8 @@ in any step. Otherwise never open it.
 Start by understanding what the user wants to explore. If they gave a topic with `/brainstorm`,
 use that as the seed. Otherwise, ask.
 
+`--grill`: **read `skills/brainstorm/templates/grill.md` now**; it replaces the skip gate below.
+
 **Ask before you explore — the gate is objective, not a vibe.** Ask clarifying questions when
 **any** of these is true of the seed:
 
@@ -88,7 +90,9 @@ grounding pass exists for this — pull it forward whenever a "question" is real
 
 Prefer the host's **built-in interactive question UI** (the multiple-choice picker) where it
 exists, one question per unknown with a recommended default first — a user who is never offered
-an option never discovers the choice existed. Fall back to a numbered list answered in one reply.
+an option never discovers the choice existed. In the picker carry the same title and
+recommendation. Plain text, and the fallback, is one numbered round answered in one reply:
+`❓ **Qn** - **title**: body` then `➡️ recommendation`, worded so "yes" accepts it.
 **Every question ships your recommended answer**, so the user corrects a default instead of
 filling a blank page. A round that draws no pushback is a round that did not need asking: forty
 questions answered "agreed" produce a plan carrying a confidence nobody actually granted it.
@@ -204,18 +208,15 @@ implementation steps and files-to-change by those names.
 at repo root, this repo is itself a markdown-skill plugin — write the plan to
 `docs/plans/<topic-slug>.md` instead (no `brainstorm-` prefix; that's where this repo's own
 plans already live). Otherwise use the ordinary `plans/brainstorm-[topic-slug].md` path below.
-Whichever applies, use that same path everywhere else in this step and in Step 8.
+Use that path everywhere else in this step and in Step 8.
 
-**Use the `Write` tool** to save this to `plans/brainstorm-[topic-slug].md` (or
-`docs/plans/<topic-slug>.md` in a skill repo) at the **repo root** (not under `.claude/`) — the
+**Use the `Write` tool** to save the plan at the **repo root** (not under `.claude/`) — the
 only location downstream skills (`/sdlc`, `/repo-health`, validators) read, and Step
 7's validation agent reads it too, so do this before Step 7. Create the parent directory first
 if it doesn't exist (Write creates parent dirs automatically).
 
 If you find yourself holding a transient host plan path (`~/.claude/plans/<random>.md`), something
-entered Plan mode against this skill's contract — write the canonical copy to
-`plans/brainstorm-<topic-slug>.md` (or `docs/plans/<topic-slug>.md` in a skill repo) and continue
-from there.
+entered Plan mode against this skill's contract — write the canonical copy to the plan path above and continue from there.
 
 **Group implementation steps into phases past ~6 steps, or a real ordering dependency**
 (phase 2 needs phase 1 landed first) — `#### Phase N — <title>` headings under
@@ -225,8 +226,7 @@ downstream requires phases.
 **Also append action items to `TASKS.md`** (at repo root). For each implementation step
 that's concrete and bounded enough to stand alone, add a row to the `Active / Pending`
 section: `- [ ] (P2) <step title> — plans/brainstorm-[topic-slug].md _plan: [topic-slug]_`
-(in a skill repo, the plan path in that row is `docs/plans/<topic-slug>.md` instead — same
-detection as above) (append `· _phase: N_` when the step sits under a `#### Phase N` heading).
+(the plan path in that row follows the detection above) (append `· _phase: N_` when the step sits under a `#### Phase N` heading).
 **The `_plan:_` value is `[topic-slug]` alone, never `brainstorm-[topic-slug]`** — `/sdlc`
 Stage 0 derives its slug by stripping the leading `brainstorm-` from the plan filename, so
 tagging the row with the full filename stem would make the "deterministic" key never match at

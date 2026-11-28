@@ -381,12 +381,22 @@ unverified.
       confirms a shared understanding.
 
     Carry an attribution line: adapted from mattpocock/skills `grilling`, MIT.
+    - **Only the delta:** Step 1 already states dependency-ordered rounds, facts vs decisions,
+      sub-agent lookups and no round cap. The template points at Step 1 for those and adds only
+      what `--grill` changes: the skip gate is off, Step 5 is grilled too, the end condition,
+      and confirm-before-Step-6. Target under 30 lines.
     Files: `skills/brainstorm/templates/grill.md`
 12. **Gate it in Step 1.** One line: "`--grill`: **read `skills/brainstorm/templates/grill.md`
     now**; it replaces the skip gate below." In every mode, a round uses
-    `❓ **Qn** - **title**: body` then `➡️ recommendation`, worded so "yes" accepts it. Pay
-    for the bytes (about 260, against 231 of room) by cutting the twice-repeated skill-repo
-    path aside in Step 6, which Step 6 already states once. Mirror the flag in
+    `❓ **Qn** - **title**: body` then `➡️ recommendation`, worded so "yes" accepts it.
+    Where the host has a multiple-choice picker, keep using it (recommended option first), and
+    carry the same title and recommendation in its text; the ❓/➡️ lines are the plain-text
+    form and the fallback. Add `[--grill]` to the canonical `argument-hint` (Claude-only key, so
+    not in the overlay). Cite the template as `skills/brainstorm/templates/grill.md`, the form
+    `setup.sh` rewrites. Pay
+    for the bytes (about 260, against 224 of room) by cutting the repeats of the skill-repo
+    path aside in Step 6 (it appears four times). Keep Step 6's detection sentence, which
+    Step 8.0 points at. Mirror the flag in
     `copilot/skills/brainstorm/SKILL.md`.
     Files: `skills/brainstorm/SKILL.md`, `copilot/skills/brainstorm/SKILL.md`
 

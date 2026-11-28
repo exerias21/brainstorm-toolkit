@@ -33,6 +33,8 @@ Recommended: <planner> — switch before the clarifying rounds if you aren't on 
 
 If the user gave a topic with `/brainstorm`, that's the seed; otherwise ask for one.
 
+`--grill`: **read `skills/brainstorm/templates/grill.md` now**; it replaces the skip gate below.
+
 **Ask before you explore — the gate is objective.** Ask clarifying questions when **any** of
 these is true: the seed names a problem but no shape (or a shape but no problem); who uses it
 and what they do today is unstated; it spans more than one surface without saying which is
@@ -60,7 +62,9 @@ rubber-stamping. Grep it instead; Step 2's grounding pass exists for this, so pu
 whenever a "question" is really a lookup.
 
 **Every question ships your recommended answer**, so the user corrects a default instead of
-filling a blank page. A round that draws no pushback is a round that did not need asking.
+filling a blank page. Write each round as `❓ **Qn** - **title**: body` then `➡️ recommendation`,
+worded so "yes" accepts it; use the host's multiple-choice picker where it has one, with the same
+title and recommendation. A round that draws no pushback is a round that did not need asking.
 
 **This holds all session.** A plan-shaping ambiguity at any later step is a question, not an
 assumption. Everything else — anything a careful colleague would just decide — you decide, and
