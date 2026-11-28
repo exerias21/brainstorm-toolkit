@@ -128,9 +128,8 @@ bash scripts/lanes.sh create <name>          # branch lane/<name>, sibling workt
 # -> lane=<name> branch=lane/<name> base=<sha> path=<dir>
 ```
 
-A new worktree holds tracked files only, so `create` copies what `.worktreeinclude` lists
-(never large or private data), then runs `pipeline.parallel.lane_setup` there (exit 3 if it
-fails; the lane is kept). **Read `references/lanes-and-hooks.md`** before a project's first
+A new worktree holds tracked files only, so `create` copies `.worktreeinclude` entries, runs `pipeline.parallel.lane_setup` there (exit 3 if it fails; the
+lane is kept), and adds an active TASKS.md row (skip: `--no-task-row`, `pipeline.tasks.lane_rows`). **Read `references/lanes-and-hooks.md`** before a project's first
 lane: what to list, why dependency folders are built and never copied, and why these checkouts
 run with project git hooks off. A test that needs a gitignored input only the main folder has
 is a project fix: name it in your report and never count it against a lane.

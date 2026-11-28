@@ -2,6 +2,9 @@
 
 ## Seeding a new lane
 
+After seeding, `create` records the lane as an active `TASKS.md` row once (`close-tasks.sh add`);
+`merge-queue.sh land` ticks it. `--no-task-row` or `pipeline.tasks.lane_rows: false` skips both.
+
 A new worktree holds tracked files only, so `lanes.sh create` seeds it in two steps:
 
 1. **Copy** what `.worktreeinclude` lists: `.env`, local config, small gitignored inputs the

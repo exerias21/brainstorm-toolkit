@@ -100,6 +100,10 @@
 #   waves --file TASKS.md [--write ACTION_ITEMS.md] [--gate]
 #     Groups open rows into a now/next wave by lane; see `usage` below.
 #
+#   add --file TASKS.md --text TEXT [--state open|active] [--unless NEEDLE] [--dry-run]
+#     Appends one row to Active / Pending so orchestrator work leaves a durable
+#     row; see `usage` below.
+#
 #   tag --file TASKS.md --row NEEDLE (--add|--remove) TAG
 #     Edits one open row's `_after:` / `_conflicts:` / `_lane:` trailer tag;
 #     see `usage` below.
@@ -140,6 +144,15 @@ Usage:
     --in-place flips each closed row to `[x]` (with its completion stamp) where it
     stands instead of moving it to ## Done, so `TASKS.md:N` line citations hold;
     `moved[]` stays empty.
+  close-tasks.sh add --file TASKS.md --text "ROW TEXT" [--state open|active] [--unless NEEDLE] [--dry-run]
+    Appends ONE row at the end of `## Active / Pending` (section created when absent):
+    `- [ ] TEXT` for open, `- [~] TEXT _started_at: YYYY-MM-DD_` for active. --unless skips
+    (exit 0, skipped true) when any existing row contains NEEDLE. Never edits an existing
+    row. Prints `{added, skipped, row}`. When `.claude/project.json` beside TASKS.md sets a
+    non-empty `pipeline.tasks.append_command`, the row goes to a temp file beside TASKS.md
+    and that command runs via `bash -c` with `{rows_file}` / `{tasks_file}` substituted (a
+    repo's single-writer appender) instead of this script writing the file. Ticking a row
+    needs no new code: `close --scope resolved --ids-file` does it.
   close-tasks.sh reconcile --file TASKS.md [--pipeline-dir .claude/pipeline] [--apply] [--json]
     (--json is a documented no-op: reconcile's output is always one JSON object
     on stdout, with or without the flag -- it exists so a caller following the
@@ -222,6 +235,9 @@ EVIDENCE=""
 EVIDENCE_SET=0
 REMOVE=""
 TAG=""
+TEXT=""
+STATE="open"
+UNLESS=""
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -244,6 +260,9 @@ while [ $# -gt 0 ]; do
     --evidence) EVIDENCE="$2"; EVIDENCE_SET=1; shift 2 ;;
     --remove) REMOVE="$2"; shift 2 ;;
     --tag) TAG="$2"; shift 2 ;;
+    --text) TEXT="$2"; shift 2 ;;
+    --state) STATE="$2"; shift 2 ;;
+    --unless) UNLESS="$2"; shift 2 ;;
     -h|--help) usage; exit 0 ;;
     *) echo "{\"error\":\"unknown arg: $1\"}" >&2; usage; exit 2 ;;
   esac
@@ -1665,6 +1684,68 @@ def check_evidence(evidence, row, base_dir):
     return None
 
 
+def do_add(args):
+    """Append one row to Active / Pending. Never edits an existing row."""
+    text = ' '.join((args.text or '').split())
+    if not text:
+        print(json.dumps({"error": "add needs a non-empty --text", "code": "no_text"}))
+        return 2
+    if args.state not in ('open', 'active'):
+        print(json.dumps({"error": f"bad --state {args.state!r}: want open or active", "code": "bad_state"}))
+        return 2
+    row = f"- [ ] {text}" if args.state == 'open' else f"- [~] {text} _started_at: {today()}_"
+    lines = read_lines(args.file)
+    if args.unless and any(ROW_RE.match(l) and args.unless in l for l in lines):
+        print(json.dumps({"added": False, "skipped": True, "row": row}))
+        return 0
+    if args.dry_run:
+        print(json.dumps({"added": False, "skipped": False, "dry_run": True, "row": row}))
+        return 0
+    base_dir = os.path.dirname(os.path.abspath(args.file)) or os.getcwd()
+    cfg = load_json(os.path.join(base_dir, '.claude', 'project.json'))
+    cmd = ''
+    if isinstance(cfg, dict) and isinstance(cfg.get('pipeline'), dict):
+        t = cfg['pipeline'].get('tasks')
+        if isinstance(t, dict) and isinstance(t.get('append_command'), str):
+            cmd = t['append_command'].strip()
+    if cmd:
+        rows_file = os.path.join(base_dir, f'.add-row-{os.getpid()}.tmp').replace(os.sep, '/')
+        try:
+            with open(rows_file, 'w', encoding='utf-8', newline='\n') as f:
+                f.write(row + '\n')
+            full = cmd.replace('{rows_file}', rows_file).replace('{tasks_file}', os.path.abspath(args.file).replace(os.sep, '/'))
+            r = subprocess.run([os.environ.get('CLOSE_TASKS_BASH') or 'bash', '-c', full], cwd=base_dir, capture_output=True, text=True)
+        finally:
+            try:
+                os.remove(rows_file)
+            except OSError:
+                pass
+        if r.returncode != 0:
+            print(json.dumps({"added": False, "skipped": False, "row": row,
+                              "error": f"append_command exited {r.returncode}: {r.stderr.strip()[:300]}"}))
+            return 1
+        print(json.dumps({"added": True, "skipped": False, "row": row, "via": "append_command"}))
+        return 0
+    sections = parse_sections(lines)
+    active = next((s for s in sections if open_kind(s[0]) == 'open'), None)
+    new_lines = list(lines)
+    if active is None:
+        if new_lines and new_lines[-1].strip() != '':
+            new_lines.append('')
+        new_lines += ['## Active / Pending', '', row]
+    else:
+        _n, start, end = active
+        at = end
+        while at > start + 1 and new_lines[at - 1].strip() == '':
+            at -= 1
+        new_lines.insert(at, row)
+        if at == start + 1:
+            new_lines.insert(at, '')
+    write_lines(args.file, new_lines)
+    print(json.dumps({"added": True, "skipped": False, "row": row}))
+    return 0
+
+
 def do_tag(args):
     if not args.row:
         return tag_fail('--row <needle> is required', 'no_row')
@@ -2004,6 +2085,9 @@ def main(argv):
     a.evidence = None
     a.remove = ''
     a.tag = ''
+    a.text = ''
+    a.state = 'open'
+    a.unless = ''
     it = iter(argv[1:])
     for tok in it:
         if tok == '--file':
@@ -2042,6 +2126,12 @@ def main(argv):
             a.remove = next(it)
         elif tok == '--tag':
             a.tag = next(it)
+        elif tok == '--text':
+            a.text = next(it)
+        elif tok == '--state':
+            a.state = next(it)
+        elif tok == '--unless':
+            a.unless = next(it)
 
     if a.tag and a.tag not in ROW_TAG_FILTERS:
         print(json.dumps({"error": f"bad --tag {a.tag!r}: want one of {', '.join(ROW_TAG_FILTERS)}"}))
@@ -2058,6 +2148,8 @@ def main(argv):
         return do_waves(a)
     elif sub == 'tag':
         return do_tag(a)
+    elif sub == 'add':
+        return do_add(a)
     else:
         print(json.dumps({"error": f"unknown subcommand {sub!r}"}))
         return 2
@@ -2095,6 +2187,11 @@ case "$SUBCMD" in
     [ -n "$WRITE" ] && ARGS+=("--write" "$WRITE")
     [ "$GATE" -eq 1 ] && ARGS+=("--gate")
     ;;
+  add)
+    ARGS+=("--text" "$TEXT" "--state" "$STATE")
+    [ -n "$UNLESS" ] && ARGS+=("--unless" "$UNLESS")
+    [ "$DRY_RUN" -eq 1 ] && ARGS+=("--dry-run")
+    ;;
   tag)
     ARGS+=("--row" "$ROW")
     [ -n "$ADD" ] && ARGS+=("--add" "$ADD")
@@ -2107,5 +2204,12 @@ case "$SUBCMD" in
     ;;
 esac
 
+# The bash running this script, as a path Python can launch: a bare `bash` can
+# resolve to a different shell (the WSL launcher on Windows).
+CLOSE_TASKS_BASH="${BASH:-}"
+if [ -n "$CLOSE_TASKS_BASH" ] && command -v cygpath >/dev/null 2>&1; then
+  CLOSE_TASKS_BASH="$(cygpath -w "$CLOSE_TASKS_BASH" 2>/dev/null || printf '%s' "$CLOSE_TASKS_BASH")"
+fi
+export CLOSE_TASKS_BASH
 "$PY" "$PYCORE" "${ARGS[@]+"${ARGS[@]}"}"
 exit $?

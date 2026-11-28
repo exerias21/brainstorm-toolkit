@@ -272,6 +272,10 @@
       "_comment": "Optional. How /sdlc Stage 6 closes TASKS.md rows.",
       "close_in_place": false,
       "_close_in_place_comment": "Default false: a closed row moves to ## Done. true: scripts/close-tasks.sh close --in-place flips it to [x] (with its completion stamp) where it stands, so TASKS.md:N line citations stay valid; moved[] is empty.",
+      "lane_rows": true,
+      "_lane_rows_comment": "Default true: lanes.sh create adds one active TASKS.md row per lane (via close-tasks.sh add) and merge-queue.sh ticks it on landing, so lane work survives the session. false skips both.",
+      "append_command": "",
+      "_append_command_comment": "Default absent/empty. A shell command close-tasks.sh add runs (bash -c) instead of writing TASKS.md itself, for a repo with a single-writer appender. {rows_file} is a temp file beside TASKS.md holding the row; {tasks_file} is the TASKS.md path.",
       "writer": "self",
       "_writer_comment": "Default \"self\": /sdlc edits TASKS.md itself. \"orchestrator\": a delegated run never edits TASKS.md; Stage 6 lists the rows it would close and add in handoff.json data.tasks_report and the report, for the orchestrator to apply. Not usable with --queue."
     }

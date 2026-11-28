@@ -116,6 +116,8 @@ implements, Opus reviews, plus the gotchas file and the module list:
 | `pipeline.handoff` | Should `.claude/HANDOFF.md` stay current by itself? | `refresh` (`true` default; `false` turns it off). Claude only. A Stop hook regenerates the gitignored snapshot through `scripts/handoff-state.sh` when the run envelopes, lanes, `TASKS.md`, `.claude/.next-action` or HEAD changed. `/session-handoff` and `/sdlc-status --handoff` run the same script on demand. |
 | `pipeline.action_items` | Do you want the generated `ACTION_ITEMS.md` waves? | `enabled`, `file`, `reassess`, `hub_threshold`, `ignore_conflict_files`, `max_bugs_per_lane`. See the reference below. |
 | `pipeline.tasks.close_in_place` | Should closed rows stay on their lines? | `true` flips a closed row to `[x]` where it stands, so `TASKS.md:N` citations stay valid. |
+| `pipeline.tasks.lane_rows` | Do lanes leave a `TASKS.md` row? | `true` (default): `lanes.sh create` adds an active `lane: <name>` row and `merge-queue.sh` ticks it on landing. `false` skips both. |
+| `pipeline.tasks.append_command` | How does a repo with a single `TASKS.md` writer take new rows? | Absent by default. A shell command run by `close-tasks.sh add` with `{rows_file}` (one row) and `{tasks_file}` substituted, instead of the script writing the file. |
 | `pipeline.tasks.writer` | Who edits `TASKS.md` during a run? | `"self"` (default) or `"orchestrator"`: a delegated run only reports the rows to close and add. |
 | `discipline` globs | Which paths count as frontend, backend, data, docs, deploy-delta? | Override only for a non-standard layout; see below. |
 | `migrations` | Where are migrations, and how do I tell what is applied? | `/repo-health` only. `dir` and `applied_check`. |
@@ -374,7 +376,8 @@ map-valued keys such as `models.sanity` as `null`, so the check does not look in
     },
     "tasks": {
       "close_in_place": false,
-      "writer": "self"
+      "writer": "self",
+      "lane_rows": true
     }
   }
 }
@@ -526,6 +529,12 @@ that mode.
 orchestrator delegates: the run marks no row `[~]` and writes no row, and Stage 6 lists the rows to close and add in
 `handoff.json` `data.tasks_report` for the orchestrator to apply. `/sdlc-status --reconcile` reports those rows as
 open until it does, and `--queue` refuses this mode.
+
+`pipeline.tasks.lane_rows` (default `true`) and `pipeline.tasks.append_command` (default absent) govern
+`close-tasks.sh add`, which `lanes.sh create` and `/session-handoff` use to keep orchestrator work as
+`TASKS.md` rows. `append_command` is run with `bash -c` in the `TASKS.md` directory; `{rows_file}` is a temp
+file beside `TASKS.md` holding the row, `{tasks_file}` the `TASKS.md` path. Ticking a row needs no new
+code: `close --scope resolved --ids-file` does it, and `merge-queue.sh` calls it on landing.
 
 ### Which skill reads which key
 

@@ -48,6 +48,7 @@
 # Subcommands:
 #
 #   lanes.sh create <name> [--base REF] [--dir PATH] [--no-setup]
+#                    [--brief PATH] [--no-task-row]
 #     New branch lane/<name> at REF (default: the main worktree's HEAD), in a
 #     worktree at PATH (default: <repo-parent>/<repo>.lanes/<name>, a sibling,
 #     so the main folder never sees the lane as untracked files). Copies the
@@ -56,6 +57,11 @@
 #     (path last, so `sed 's/.*path=//'` reads it; base is the expected tip
 #     to put in the lane's brief).
 #     If the setup command fails the lane is kept and the exit is 3.
+#     Then records the lane as an active TASKS.md row ("lane: <name> -- <brief
+#     or 'no brief'>", once per lane) so the work stays visible after the
+#     session ends; merge-queue.sh ticks it on landing. Skipped by
+#     --no-task-row, pipeline.tasks.lane_rows false, or no TASKS.md in the main
+#     worktree. A failure there warns and never fails the create.
 #   lanes.sh copy-includes <dest>
 #     Only the copy step, from the main worktree into <dest>; merge-queue.sh
 #     uses it to seed its clean checkout.
@@ -114,13 +120,14 @@
 # --target defaults to the branch checked out in the main worktree.
 set -euo pipefail
 
-usage() { sed -n '48,114p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
+usage() { sed -n '48,120p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
 
 [ $# -ge 1 ] || usage
 SUB="$1"; shift
 
 NAME=""; BASE=""; DIR=""; TARGET=""; FORCE=0; SETUP=1; OWNED=(); UNTIL=""
 SHA=""; VERDICT="accept"; NUMBER=""; REVIEWER_MODEL=""; STALE_AFTER=60
+BRIEF=""; TASK_ROW=1
 while [ $# -gt 0 ]; do
   case "$1" in
     --base)   BASE="${2:-}"; shift 2 ;;
@@ -138,6 +145,9 @@ while [ $# -gt 0 ]; do
     --stale-after) case "${2:-}" in ''|*[!0-9]*|0*) echo "lanes.sh: --stale-after needs a whole number of minutes, 1 or more" >&2; exit 2 ;; esac
               STALE_AFTER="$2"; shift 2 ;;
     --no-setup) SETUP=0; shift ;;
+    --brief)  [ -n "${2:-}" ] || { echo "lanes.sh: --brief needs a path" >&2; exit 2; }
+              BRIEF="$2"; shift 2 ;;
+    --no-task-row) TASK_ROW=0; shift ;;
     --owned)  shift
               while [ $# -gt 0 ] && [ "${1#--}" = "$1" ]; do OWNED+=("$1"); shift; done
               [ "${#OWNED[@]}" -gt 0 ] || { echo "lanes.sh: --owned needs at least one glob" >&2; exit 2; } ;;
@@ -213,6 +223,22 @@ copy_includes() {
     done
   done < "$inc"
   shopt -u nullglob dotglob; shopt -u globstar 2>/dev/null || true
+}
+
+# False only when pipeline.tasks.lane_rows is set to false.
+lane_rows_enabled() {
+  local cfg="$MAIN/.claude/project.json" py
+  [ -f "$cfg" ] || return 0
+  py="$(bash "$HERE/py.sh" --print 2>/dev/null)" && [ -n "$py" ] || return 0
+  "$py" - "$cfg" <<'PYEOF' 2>/dev/null
+import json, sys
+try:
+    v = json.load(open(sys.argv[1], encoding="utf-8"))["pipeline"]["tasks"]["lane_rows"]
+except Exception:
+    v = True
+sys.exit(1 if v is False else 0)
+PYEOF
+  [ $? -ne 1 ]
 }
 
 # The configured lane_setup command, empty when unset.
@@ -455,6 +481,11 @@ case "$SUB" in
         echo "lanes.sh: lane_setup failed (exit $rc) in $DIR; the lane is kept. Fix the setup and re-run it there, or remove the lane." >&2
         echo "lane=$NAME branch=lane/$NAME setup=failed base=$(git -C "$DIR" rev-parse HEAD) path=$DIR"
         exit 3
+      fi
+    fi
+    if [ "$TASK_ROW" -eq 1 ] && [ -f "$MAIN/TASKS.md" ] && lane_rows_enabled; then
+      if ! bash "$HERE/close-tasks.sh" add --file "$MAIN/TASKS.md" --state active            --unless "lane: $NAME —" --text "lane: $NAME — ${BRIEF:-no brief}" >/dev/null; then
+        echo "lanes.sh: could not add the TASKS.md row for lane $NAME (the lane was created)" >&2
       fi
     fi
     echo "lane=$NAME branch=lane/$NAME base=$(git -C "$DIR" rev-parse HEAD) path=$DIR"

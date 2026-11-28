@@ -3050,6 +3050,60 @@ approve "$d" '["Beta?"]'
 out="$(CLAUDE_PROJECT_DIR="$d" bash "$ADVICE" check <<<"$(ask_payload 'Alpha?' 'Beta?')")"
 assert_match "$out" '^allow'
 
+# ── close-tasks.sh add: one appended row, never an edit ─────────────────────
+
+EM="$(printf '\xe2\x80\x94')"
+CASE="close-tasks add: active row lands in Active / Pending with a start stamp; open row is plain"
+d="$(ct_dir add1)"
+printf '# T\n\n## Active / Pending\n\n- [ ] first\n\n## Done\n\n- [x] old\n' > "$d/TASKS.md"
+run_ct "$d" add --file TASKS.md --state active --text "lane: x $EM no brief"
+assert_rc "$CT_RC" 0
+assert_match "$CT_OUT" '"added": true'
+run_ct "$d" add --file TASKS.md --text "queued step"
+assert_rc "$CT_RC" 0
+[ "$(sed -n '5,7p' "$d/TASKS.md" | tr '\n' '|')" = "- [ ] first|- [~] lane: x $EM no brief _started_at: $(date -u +%Y-%m-%d)_|- [ ] queued step|" ] \
+  || { cat "$d/TASKS.md"; fail "rows not appended in order"; }
+grep -q '^- \[x\] old$' "$d/TASKS.md" || fail "an existing row was edited"
+ok
+
+CASE="close-tasks add: --unless skips when any row holds the needle, and --dry-run writes nothing"
+d="$(ct_dir add2)"
+printf '## Active / Pending\n\n- [~] lane: x %s brief\n' "$EM" > "$d/TASKS.md"
+cp "$d/TASKS.md" "$d/before.md"
+run_ct "$d" add --file TASKS.md --state active --unless "lane: x" --text "lane: x $EM again"
+assert_rc "$CT_RC" 0
+assert_match "$CT_OUT" '"skipped": true'
+cmp -s "$d/TASKS.md" "$d/before.md" || fail "skipped add still wrote"
+run_ct "$d" add --file TASKS.md --text "fresh" --dry-run
+assert_rc "$CT_RC" 0
+assert_match "$CT_OUT" '"row": "- \[ \] fresh"'
+cmp -s "$d/TASKS.md" "$d/before.md" || fail "dry-run wrote"
+ok
+
+CASE="close-tasks add: pipeline.tasks.append_command receives the row file and replaces the direct write"
+d="$(ct_dir add3)"
+printf '## Active / Pending\n' > "$d/TASKS.md"
+cp "$d/TASKS.md" "$d/before.md"
+printf '{"pipeline":{"tasks":{"append_command":"cat {rows_file} >> appended.txt; echo {tasks_file} >> appended.txt"}}}\n' > "$d/.claude/project.json"
+run_ct "$d" add --file TASKS.md --text "via appender"
+assert_rc "$CT_RC" 0
+assert_match "$CT_OUT" 'append_command'
+grep -q '^- \[ \] via appender$' "$d/appended.txt" || fail "appender did not get the row: $(cat "$d/appended.txt" 2>&1)"
+grep -q 'TASKS.md$' "$d/appended.txt" || fail "{tasks_file} not substituted"
+cmp -s "$d/TASKS.md" "$d/before.md" || fail "script wrote TASKS.md itself despite append_command"
+ls "$d"/.add-row-* >/dev/null 2>&1 && fail "temp row file left behind"
+ok
+
+CASE="close-tasks close --scope resolved ticks an added row"
+d="$(ct_dir add4)"
+printf '## Active / Pending\n' > "$d/TASKS.md"
+run_ct "$d" add --file TASKS.md --state active --text "lane: y $EM b"
+printf 'lane: y %s\n' "$EM" > "$d/ids.txt"
+run_ct "$d" close --file TASKS.md --scope resolved --ids-file ids.txt
+assert_rc "$CT_RC" 0
+grep -q '^- \[x\] lane: y' "$d/TASKS.md" || fail "row not ticked: $(cat "$d/TASKS.md")"
+ok
+
 # ── stage-template.sh: PostToolUse(Bash) injection of the stage template body ──
 ST_HOOK="$PLUGIN_ROOT/scripts/hooks/stage-template.sh"
 ST_PAYLOAD='{"tool_name":"Bash","tool_input":{"command":"echo ok > .claude/pipeline/demo/run.json"}}'

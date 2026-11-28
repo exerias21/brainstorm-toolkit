@@ -24,6 +24,7 @@
 # Usage:
 #   merge-queue.sh land <lane-branch>... [--target BRANCH] [--test-cmd CMD]
 #                       [--verify-tests SLUG] [--pipeline-dir DIR] [--dry-run]
+#                       [--no-task-row]
 #   merge-queue.sh log [N]          last N verdicts (default 10)
 #
 #   several branches  are rebased in the order given onto the target in one
@@ -38,6 +39,10 @@
 #   --verify-tests  also run scripts/protect-tests.sh verify --slug SLUG in the
 #                   clean checkout (armed test files must be byte-identical).
 #   --dry-run       rebase and test, but do not move the target.
+#   --no-task-row   after a landing, the lane's TASKS.md row ("lane: <name>")
+#                   is ticked through close-tasks.sh; this skips that. Also
+#                   skipped by pipeline.tasks.lane_rows false or no TASKS.md.
+#                   A failure warns and never changes the landing or touches git.
 #   --verdict-file  where to write this run's verdict JSON (exit, result,
 #                   branch, target, pid, ts); default
 #                   <state>/merge-queue.verdict.json. Written on EVERY exit,
@@ -91,7 +96,7 @@
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-usage() { sed -n '24,48p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 1; }
+usage() { sed -n '24,53p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 1; }
 
 [ $# -ge 1 ] || usage
 SUB="$1"; shift
@@ -134,7 +139,7 @@ on_exit() {
 }
 trap on_exit EXIT
 
-BRANCHES=(); TEST_CMD=""; SLUG=""; PIPE_DIR=""; DRY=0; OVERRIDE=false
+BRANCHES=(); TEST_CMD=""; SLUG=""; PIPE_DIR=""; DRY=0; OVERRIDE=false; TASK_ROW=1
 while [ $# -gt 0 ]; do
   case "$1" in
     --target)       TARGET="${2:-}"; shift 2 ;;
@@ -142,6 +147,7 @@ while [ $# -gt 0 ]; do
     --verify-tests) SLUG="${2:-}"; shift 2 ;;
     --pipeline-dir) PIPE_DIR="${2:-}"; shift 2 ;;
     --dry-run)      DRY=1; shift ;;
+    --no-task-row)  TASK_ROW=0; shift ;;
     --verdict-file) [ -n "${2:-}" ] || { echo "merge-queue.sh: --verdict-file needs a path" >&2; exit 1; }
                     VERDICT_FILE="$2"; shift 2 ;;
     -h|--help) usage ;;
@@ -631,4 +637,32 @@ if [ -n "$TARGET_WT" ]; then
   fi
 fi
 echo "LANDED: $BRANCH -> $TARGET ${OLD:0:12}..${NEW:0:12} ($(git -C "$MAIN" rev-list --count "$OLD..$NEW") commit(s)). Not pushed."
+# Tick each landed lane's TASKS.md row. Bookkeeping only: it never touches git
+# and a failure here must not turn a landing into an error.
+tick_lane_rows() {
+  local f="$MAIN/TASKS.md" ids b n
+  [ "$TASK_ROW" -eq 1 ] && [ -f "$f" ] || return 0
+  if [ -f "$MAIN/.claude/project.json" ] && py="$(bash "$HERE/py.sh" --print 2>/dev/null)" && [ -n "$py" ]; then
+    "$py" - "$MAIN/.claude/project.json" <<'PYEOF' 2>/dev/null || [ $? -ne 1 ] || return 0
+import json, sys
+try:
+    v = json.load(open(sys.argv[1], encoding="utf-8"))["pipeline"]["tasks"]["lane_rows"]
+except Exception:
+    v = True
+sys.exit(1 if v is False else 0)
+PYEOF
+  fi
+  ids="$(mktemp "$MAIN/.lane-rows.XXXXXX")" || { echo "merge-queue.sh: could not tick the TASKS.md row (no temp file)" >&2; return 0; }
+  for b in "${BRANCHES[@]}"; do
+    case "$b" in lane/*) n="${b#lane/}"; printf 'lane: %s —
+' "$n" >> "$ids" ;; esac
+  done
+  if [ -s "$ids" ]; then
+    bash "$HERE/close-tasks.sh" close --file "$f" --scope resolved --ids-file "$ids" >/dev/null ||
+      echo "merge-queue.sh: could not tick the TASKS.md row; the landing stands" >&2
+  fi
+  rm -f "$ids"
+  return 0
+}
+tick_lane_rows || true
 verdict landed

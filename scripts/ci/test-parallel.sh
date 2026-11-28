@@ -1644,5 +1644,58 @@ tail -1 "$L2" | grep -qx 'merge-queue-gate-complete: failed=2' || fail "sentinel
 rm -f "$ROOT_TMP/bad-on" "$ROOT_TMP/wob-ran"
 ok
 
+# ── TASKS.md lane rows: lanes.sh create adds one, merge-queue.sh ticks it ────
+export PARALLEL_STATE_DIR="$ROOT_TMP/state-rows"
+RW="$(new_repo rows)"
+printf '# T\n\n## Active / Pending\n\n- [ ] existing\n\n## Done\n' > "$RW/TASKS.md"
+
+CASE="lanes create: adds one active TASKS.md row naming the brief, and not twice for one lane"
+run bash -c "cd '$RW' && bash '$LANES' create ra --no-setup --brief plans/ra-brief.md"
+expect_rc "$RC" 0 "$OUT"
+grep -q '^- \[~\] lane: ra .* plans/ra-brief.md _started_at: ' "$RW/TASKS.md" || fail "no active row: $(cat "$RW/TASKS.md")"
+bash "$PLUGIN_ROOT/scripts/close-tasks.sh" add --file "$RW/TASKS.md" --state active --unless "lane: ra " --text "lane: ra again" >/dev/null
+[ "$(grep -c 'lane: ra' "$RW/TASKS.md")" -eq 1 ] || fail "row duplicated: $(cat "$RW/TASKS.md")"
+grep -q '^- \[ \] existing$' "$RW/TASKS.md" || fail "an existing row changed"
+ok
+
+CASE="lanes create: no brief says so; --no-task-row adds nothing"
+run bash -c "cd '$RW' && bash '$LANES' create rb --no-setup"
+expect_rc "$RC" 0 "$OUT"
+grep -q 'lane: rb .* no brief' "$RW/TASKS.md" || fail "no 'no brief' row: $(cat "$RW/TASKS.md")"
+run bash -c "cd '$RW' && bash '$LANES' create rc --no-setup --no-task-row"
+expect_rc "$RC" 0 "$OUT"
+grep -q 'lane: rc' "$RW/TASKS.md" && fail "--no-task-row still added a row"
+ok
+
+CASE="lanes create: pipeline.tasks.lane_rows false adds nothing"
+mkdir -p "$RW/.claude"; printf '{"pipeline":{"tasks":{"lane_rows":false}}}\n' > "$RW/.claude/project.json"
+run bash -c "cd '$RW' && bash '$LANES' create rd --no-setup"
+expect_rc "$RC" 0 "$OUT"
+grep -q 'lane: rd' "$RW/TASKS.md" && fail "lane_rows false still added a row"
+rm -f "$RW/.claude/project.json"
+ok
+
+CASE="lanes create: no TASKS.md means no row and no TASKS.md created"
+NT="$(new_repo notasks)"
+run bash -c "cd '$NT' && bash '$LANES' create re --no-setup"
+expect_rc "$RC" 0 "$OUT"
+[ ! -e "$NT/TASKS.md" ] || fail "TASKS.md was created"
+ok
+
+CASE="merge-queue: a landing ticks the lane's row; other rows stay; --no-task-row leaves it"
+LA="$(cd "$RW" && bash "$LANES" list | awk -F'\t' '$1=="ra"{print $3}')"
+lane_commit "$LA" ra.txt ra
+run bash -c "cd '$RW' && bash '$MQ' land lane/ra --test-cmd 'sh test.sh'"
+expect_rc "$RC" 0 "$OUT"
+grep -q '^- \[x\] lane: ra ' "$RW/TASKS.md" || fail "row not ticked: $(cat "$RW/TASKS.md")"
+grep -q '^- \[~\] lane: rb ' "$RW/TASKS.md" || fail "an unrelated lane row changed"
+ls "$RW"/.lane-rows.* >/dev/null 2>&1 && fail "temp ids file left behind"
+LB="$(cd "$RW" && bash "$LANES" list | awk -F'\t' '$1=="rb"{print $3}')"
+lane_commit "$LB" rb.txt rb
+run bash -c "cd '$RW' && bash '$MQ' land lane/rb --test-cmd 'sh test.sh' --no-task-row"
+expect_rc "$RC" 0 "$OUT"
+grep -q '^- \[~\] lane: rb ' "$RW/TASKS.md" || fail "--no-task-row still ticked: $(cat "$RW/TASKS.md")"
+ok
+
 echo
 echo "test-parallel.sh: all cases ok"
