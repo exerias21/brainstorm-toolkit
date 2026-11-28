@@ -16,24 +16,49 @@ Most AI-agent task systems bolt on heavyweight task databases, multi-agent orche
 |---|---|---|
 | `README.md` | Claude + Copilot + Codex | Print every installed skill + the typical chains. The always-current view; `CHEATSHEET.md` is the printable companion. |
 | `/brainstorm` | Claude + Copilot + Codex † | Conversational feature ideation with lens-divergent wildcards (no Plan mode; linear on Copilot) |
-| `/brainstorm-team` | Claude + Copilot + Codex † | 6-agent team for competitive + product research incl. a lateral-thinking agent (sequential on Copilot) |
+| `/brainstorm-team` (extras) | Claude + Copilot + Codex † | 6-agent team for competitive + product research incl. a lateral-thinking agent (sequential on Copilot) |
 | `/task` | Claude + Copilot + Codex | Create one bounded task and execute it with TDD on the current branch. No flags, always TDD |
 | `/sdlc` | Claude + Copilot + Codex † | The full pipeline, ending in a validated working tree you commit yourself. [Details below.](#the-pipeline-sdlc) |
 | `/sdlc-status` | Claude + Copilot + Codex | Readout **and** recommendation: task counts, the active task, any stalled pipeline run, then one recommended next command. Read-only. |
 | `/session-handoff` | Claude + Copilot + Codex | Hand-off for a session about to be cleared: every claim re-measured from git, TASKS.md, lanes, runners and leases; `--review` adds a measured look at how the work was driven. |
 | `/repo-onboarding` | Claude + Copilot + Codex | Generate AGENTS.md + TASKS.md + project.json + GOTCHAS.md |
-| `/code-tour` | Claude + Copilot + Codex | Turn a codebase into teaching material: why-focused docstrings plus a guided reading path (`TOUR.md`) with exercises. |
-| `/docstring-sync` | Claude + Copilot + Codex | Repair docstrings and comments that drifted from their code: stale claims, param/return mismatches, placeholder stubs, and rotted pointers to plan files or tickets. Deterministic checks find everything; you review the diff. Never commits. |
+| `/code-tour` (extras) | Claude + Copilot + Codex | Turn a codebase into teaching material: why-focused docstrings plus a guided reading path (`TOUR.md`) with exercises. |
+| `/docstring-sync` (extras) | Claude + Copilot + Codex | Repair docstrings and comments that drifted from their code: stale claims, param/return mismatches, placeholder stubs, and rotted pointers to plan files or tickets. Deterministic checks find everything; you review the diff. Never commits. |
 | `/repo-health` | Claude + Copilot + Codex | Read-only hygiene sweep (dead code + tests + deps + secrets + gotchas-currency + rules drift); prints a scored report and the highest-impact next command. `--hunt [<area>]` hunts bugs and files `_bug_` rows instead. |
-| `/test-check` | Claude + Copilot + Codex | Run configured tests + log audit after changes (one-shot, no fix loop) |
-| `/test-check --loop` | Claude + Copilot + Codex † | Run e2e/browser tests in a fix loop with flaky-test guard (dispatches `e2e-test-runner` agent on Claude, inline on Copilot). Reach for this instead of hand-composing a Playwright agent fan-out; it fixes what it finds. |
+| `/test-check` (extras) | Claude + Copilot + Codex | Run configured tests + log audit after changes (one-shot, no fix loop) |
+| `/test-check --loop` (extras) | Claude + Copilot + Codex † | Run e2e/browser tests in a fix loop with flaky-test guard (dispatches `e2e-test-runner` agent on Claude, inline on Copilot). Reach for this instead of hand-composing a Playwright agent fan-out; it fixes what it finds. |
 | `/gotcha` | Claude + Copilot + Codex | View/append project pitfalls. Auto-drafted at loop-exit by `/task`, `/sdlc` on real traps (objective trigger), and injected at `/brainstorm` start |
-| `/flowsim` | Claude + Copilot + Codex | Trace claimed plan flows through source code and flag mismatches |
-| `/dead-code-review` | Claude + Copilot + Codex † | Parallel dead-code / dead-doc / stale-plan scan with before-and-after test verification (sequential on Copilot). This is the built-in answer to "launch a few agents and clean up everything no longer needed". |
+| `/dead-code-review` (extras) | Claude + Copilot + Codex † | Parallel dead-code / dead-doc / stale-plan scan with before-and-after test verification (sequential on Copilot). This is the built-in answer to "launch a few agents and clean up everything no longer needed". |
 | `/orchestrate-parallel-agents` | Claude only | Run several coding agents on one repo without merge chaos: "when not to parallelise" first, then one git worktree per writer (`scripts/lanes.sh`), briefs with owned and forbidden paths, a verifier per 2-4 workers, expiring leases for shared resources (`scripts/lease.sh`), managed headless runners that resume and rotate (`scripts/runner.sh`), and one serial merge queue (`scripts/merge-queue.sh`). |
-| `/plan-html` | Claude + Copilot + Codex | Render any markdown plan as a self-contained, shareable HTML page (embedded CSS, zero JS, native `<details>` collapsibles, light/dark mode). Opt-in: pass the plan file as the argument; no auto-emit. Use to share plans with stakeholders or scroll-engage long plans in a browser. |
+| `/plan-html` (extras) | Claude + Copilot + Codex | Render any markdown plan as a self-contained, shareable HTML page (embedded CSS, zero JS, native `<details>` collapsibles, light/dark mode). Opt-in: pass the plan file as the argument; no auto-emit. Use to share plans with stakeholders or scroll-engage long plans in a browser. |
 
-All skills run on all three tools except `/orchestrate-parallel-agents`, which depends on Claude Code subagents and `claude -p` (its four scripts are plain shell and work anywhere). † marks skills with a Copilot-optimized overlay at `copilot/skills/<name>/` that runs the same stages sequentially (no parallel sub-agents or Plan mode) because Copilot's VS Code agent mode doesn't yet support those primitives; when it does, overlays will be upgraded. Codex shares those constraints, so `setup.sh` installs the Copilot overlay for Codex too (a Codex-specific override at `codex/skills/<name>/` wins when one exists; today `/sdlc`). Skills without a † rely only on file I/O + test runners and run identically on all three tools.
+Rows marked *(extras)* are opt-in: a default install carries the nine core skills and skips them (see [Extras](#extras-opt-in)). All skills run on all three tools except `/orchestrate-parallel-agents`, which depends on Claude Code subagents and `claude -p` (its four scripts are plain shell and work anywhere). † marks skills with a Copilot-optimized overlay at `copilot/skills/<name>/` that runs the same stages sequentially (no parallel sub-agents or Plan mode) because Copilot's VS Code agent mode doesn't yet support those primitives; when it does, overlays will be upgraded. Codex shares those constraints, so `setup.sh` installs the Copilot overlay for Codex too (a Codex-specific override at `codex/skills/<name>/` wins when one exists; today `/sdlc`). Skills without a † rely only on file I/O + test runners and run identically on all three tools.
+
+## Extras (opt-in)
+
+A second plugin, `brainstorm-toolkit-extras`, holds six skills that a usage audit found most
+sessions never launch: `/brainstorm-team`, `/code-tour`, `/docstring-sync`, `/test-check`,
+`/dead-code-review` and `/plan-html`. They are kept out of the default install so their
+descriptions do not load into every session. Nothing is lost: each is one flag away. Each
+description set has its own budget (7,500 / 550 / 600 characters), measured separately.
+
+```bash
+# In Claude Code:
+/plugin marketplace add exerias21/brainstorm-toolkit
+/plugin install brainstorm-toolkit-extras
+```
+
+Or with `setup.sh`, alongside a normal install:
+
+```bash
+bash ~/brainstorm-toolkit/setup.sh --target . --tools both --extras
+```
+
+`--extras` installs `extras/skills/*` the way the core loop installs `skills/*` (routing,
+overlays, portable-frontmatter stripping) into the same `.claude/skills/`, `.github/skills/` and
+`.agents/skills/` trees. Re-running `setup.sh` without the flag removes the extras skills an
+earlier `--extras` run installed. `scripts/sync-global.sh --extras` does the same for the shell
+install.
 
 ## The pipeline: `/sdlc`
 
@@ -104,7 +129,6 @@ flowchart LR
 
     subgraph "Anytime, in parallel"
       N[/repo-health/<br/>scored sweep]
-      O[/flowsim {plan}/<br/>plan-vs-code drift]
       P[/dead-code-review/<br/>deeper hygiene]
       Q[/gotcha/<br/>capture pitfall]
     end
@@ -137,13 +161,12 @@ Or in plain text:
    Anytime:
      /sdlc-status   — queue readout, waves line, --reconcile for drift
      /repo-health   — scored hygiene sweep
-     /flowsim       — verify a plan's claimed flows match the code
      /gotcha        — capture a pitfall
 ```
 
 The recommended habit: brainstorm in one session, then run `/sdlc <plan>` in a fresh one, so
 the pipeline starts from the plan on disk rather than from a long conversation. Flow tracing
-happens inside Stage 5's plan check; `/flowsim` stays available as an anytime utility.
+happens inside Stage 5's plan check.
 
 ## The backlog: TASKS.md, tags and ACTION_ITEMS.md
 
@@ -371,7 +394,7 @@ Lowering model tiers addressed the remaining 19%. Measure before you tune;
 ## Case study: why the Review→Fix stage exists
 
  A `/sdlc` run reported everything green: 969→981
-tests passing, flowsim 7/7 match, plan-validate 8/8, clean container logs. Three independent
+tests passing, flow trace 7/7 match, plan-validate 8/8, clean container logs. Three independent
 adversarial review passes (a different model from the implementer, run manually) then found 6
 real bugs the green suite never caught: a double-decoded URL, an hourly in-memory state reset
 hammering an external API, a mis-classified recurrence rule, a stale frontend query-key
@@ -397,7 +420,7 @@ by a live-data check. Total cost: ~240k tokens across 3 passes, each 1–6 minut
 
 ## Supporting scripts
 
-- **`scripts/eval-runner.py`:** runs pytest + fixture-based pipeline evals. Auto-discovers features from `evals/*/`. See `skills/test-check/SKILL.md` step 6.
+- **`scripts/eval-runner.py`:** runs pytest + fixture-based pipeline evals. Auto-discovers features from `evals/*/`. See `extras/skills/test-check/SKILL.md` step 6.
 - **`scripts/check_docker_logs.py`:** audits logs for errors/tracebacks. Accepts `--log-command` and `--services`. Works with Docker, kubectl, journalctl, or any log source.
 - **`scripts/ci/check_install_refs.py`.** CI guard: installs the toolkit into a scratch repo and fails the build if any template citation in a shipped skill does not resolve there. Runs in the `setup-roundtrip` workflow.
 - **`scripts/ci/skill-eval.py`.** Tier 2 headless outcome evals: installs the toolkit into a disposable copy of `evals/skills/fixtures/mini-fastapi/`, runs one skill via `claude -p`, and grades the result with deterministic file/git/JSON assertions plus a cost-regression check against `evals/skills/baseline.json`. `--case <name>` / `--all` / `--keep-tmp` / `--update-baseline`. Costs real money — runs only via `workflow_dispatch` or the weekly cron in `.github/workflows/skill-evals.yml`, never on push or PR. See `docs/EVALS.md`.

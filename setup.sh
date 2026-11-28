@@ -3,7 +3,7 @@
 #
 # Usage:
 #   bash setup.sh [--target <dir>] [--tools claude|copilot|codex|both|all] [--force]
-#                 [--no-copy-scripts] [--no-hooks]
+#                 [--no-copy-scripts] [--no-hooks] [--extras]
 #
 #   --target <dir>      Target repo root (default: current directory)
 #   --tools <which>     claude | copilot | codex | both | all (default: both)
@@ -24,6 +24,13 @@
 #                       absolute plugin path instead.
 #   --no-hooks          Skip Stop-hook installation (neither .claude/settings.json
 #                       nor .github/hooks/next-action.json will be written).
+#   --extras            Also install extras/skills/*, the opt-in extras plugin
+#                       (brainstorm-toolkit-extras): skills that most sessions never
+#                       launch, kept out of the default set's description budget.
+#                       Off by default, and a re-run WITHOUT the flag removes the
+#                       extras skills an earlier --extras run installed. Installs
+#                       into the same .claude/skills/, .github/skills/,
+#                       .agents/skills/ trees as the core set.
 #
 # Design: the plugin repo is the source of truth. Re-run this script to refresh
 # a consumer repo. Managed files such as CLAUDE.md and AGENTS.md are written as
@@ -36,6 +43,7 @@ TOOLS="both"
 FORCE=0
 COPY_SCRIPTS=1
 INSTALL_HOOKS=1
+WANT_EXTRAS=0
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -44,8 +52,9 @@ while [[ $# -gt 0 ]]; do
     --force)             FORCE=1; shift ;;
     --no-copy-scripts)   COPY_SCRIPTS=0; shift ;;
     --no-hooks)          INSTALL_HOOKS=0; shift ;;
+    --extras)            WANT_EXTRAS=1; shift ;;
     -h|--help)
-      sed -n '2,30p' "$0" | sed 's/^# *//'
+      sed -n '2,38p' "$0" | sed 's/^# *//'
       exit 0
       ;;
     *) echo "unknown arg: $1" >&2; exit 2 ;;
@@ -78,6 +87,7 @@ echo "  plugin root: $PLUGIN_ROOT"
 echo "  target:      $TARGET"
 echo "  tools:       $TOOLS"
 echo "  force:       $FORCE"
+echo "  extras:      $WANT_EXTRAS"
 echo
 
 want_claude=0; want_copilot=0; want_codex=0
@@ -209,9 +219,13 @@ applies_to_includes() {
 # over skills/*/ -- extracted so the routing/overlay/frontmatter-stripping logic lives in
 # one place rather than a copy-pasted loop. Every skill installs into the SAME
 # .claude/skills/, .github/skills/, .agents/skills/ trees.
+#
+# The two overlay roots are parameters because an extras skill's overlay lives beside it under
+# extras/, not in the core copilot/ and codex/ trees: that is what keeps an extras overlay from
+# installing unless --extras was passed.
 install_skills_tree() {
-  # install_skills_tree <source_skills_dir>
-  local skills_src="$1" skill_dir name
+  # install_skills_tree <source_skills_dir> <copilot_overlay_root> <codex_overlay_root>
+  local skills_src="$1" copilot_root="$2" codex_root="$3" skill_dir name
   for skill_dir in "$skills_src"/*/; do
     [[ -d "$skill_dir" ]] || continue
     name="$(basename "$skill_dir")"
@@ -225,8 +239,8 @@ install_skills_tree() {
     fi
 
     if [[ "$want_copilot" -eq 1 ]] && applies_to_includes "$skill_dir" copilot; then
-      # Overlay pattern: prefer copilot/skills/<name>/ if it exists (Copilot-optimized version)
-      copilot_override="$PLUGIN_ROOT/copilot/skills/$name"
+      # Overlay pattern: prefer <copilot_root>/<name>/ if it exists (Copilot-optimized version)
+      copilot_override="$copilot_root/$name"
       if [[ -d "$copilot_override" ]]; then
         install_overlay "$copilot_override" "$skill_dir" "$TARGET/.github/skills/$name"
       else
@@ -245,8 +259,8 @@ install_skills_tree() {
       #   1. codex/skills/<name>/   — a Codex-tuned override, if one exists
       #   2. copilot/skills/<name>/ — the sequential Copilot overlay (correct for Codex)
       #   3. skills/<name>/         — the canonical (Claude-shaped) skill as a last resort
-      codex_override="$PLUGIN_ROOT/codex/skills/$name"
-      copilot_override="$PLUGIN_ROOT/copilot/skills/$name"
+      codex_override="$codex_root/$name"
+      copilot_override="$copilot_root/$name"
       if [[ -d "$codex_override" ]]; then
         install_overlay "$codex_override" "$skill_dir" "$TARGET/.agents/skills/$name"
       elif [[ -d "$copilot_override" ]]; then
@@ -262,7 +276,34 @@ install_skills_tree() {
 }
 
 echo "[1/7] Skills"
-install_skills_tree "$PLUGIN_ROOT/skills"
+install_skills_tree "$PLUGIN_ROOT/skills" "$PLUGIN_ROOT/copilot/skills" "$PLUGIN_ROOT/codex/skills"
+
+# 1a. Extras (opt-in). With --extras they install through the same loop as the core set. Without
+# it, any extras skill an earlier --extras run left behind is removed, so a re-run converges on
+# what the flags say instead of keeping stale skills (and their always-resident descriptions).
+remove_toolkit_skill_if_present() {
+  # remove_toolkit_skill_if_present <skill_dir>
+  # Only a skill that carries this toolkit's routing key is removed: a consumer's own project
+  # skill that happens to share a name is theirs, and is left alone.
+  local d="$1"
+  [[ -f "$d/SKILL.md" ]] || return 0
+  grep -qE '^[[:space:]]*(brainstorm-toolkit-applies-to|applies-to):' "$d/SKILL.md" || return 0
+  rm -rf "$d"
+  echo "  removed extras skill (no --extras): $d"
+}
+
+if [[ "$WANT_EXTRAS" -eq 1 ]]; then
+  echo "[1/7] Extras skills (--extras)"
+  install_skills_tree "$PLUGIN_ROOT/extras/skills" "$PLUGIN_ROOT/extras/copilot/skills" "$PLUGIN_ROOT/extras/codex/skills"
+else
+  for extras_dir in "$PLUGIN_ROOT"/extras/skills/*/; do
+    [[ -d "$extras_dir" ]] || continue
+    extras_name="$(basename "$extras_dir")"
+    if [[ "$want_claude" -eq 1 ]]; then remove_toolkit_skill_if_present "$TARGET/.claude/skills/$extras_name"; fi
+    if [[ "$want_copilot" -eq 1 ]]; then remove_toolkit_skill_if_present "$TARGET/.github/skills/$extras_name"; fi
+    if [[ "$want_codex" -eq 1 ]]; then remove_toolkit_skill_if_present "$TARGET/.agents/skills/$extras_name"; fi
+  done
+fi
 
 # 1b. Shared skill templates — reachability fix.
 #
@@ -309,7 +350,7 @@ install_shared_templates() {
     # Seed templates only -- the actual repo-root seed names (templates/*.template), never
     # a skill-local `templates/<x>.template`. A skill-local ref resolves relative to the
     # skill dir already and MUST NOT be rewritten -- doing so mangled
-    # skills/plan-html/SKILL.md's `templates/plan.html.template` pointer (skill-local AND a
+    # extras/skills/plan-html/SKILL.md's `templates/plan.html.template` pointer (skill-local AND a
     # .template, so the old broad match caught it) into a nonexistent root-prefixed path.
     # Named alternation, not a broad *.template glob -- see setup.sh's seed-template list above.
     if grep -qE '`templates/(AGENTS\.md|TASKS\.md|CHEATSHEET\.md)\.template`' "$f" 2>/dev/null; then
@@ -879,6 +920,9 @@ if [[ "$want_copilot" -eq 1 ]]; then
 fi
 if [[ "$want_codex" -eq 1 ]]; then
   echo "  $((step++)). In Codex: skills are available under /<skill-name> from .agents/skills/."
+fi
+if [[ "$WANT_EXTRAS" -eq 1 ]]; then
+  echo "  $((step++)). Extras skills (--extras) installed alongside the core set."
 fi
 if [[ "$INSTALL_HOOKS" -eq 1 ]]; then
   echo "  $((step++)). Stop hooks were installed but may need one-time activation:"

@@ -16,7 +16,7 @@ metadata:
 > **Toolkit paths.** Every toolkit script or template path cited here resolves, first hit wins, against: a repo-local copy installed by `setup.sh`; else the plugin root (this skill's base directory two levels up, `<base>/../..`) when it holds that path; else `~/.claude/brainstorm-toolkit/` (the global shell install).
 
 An interactive ideation skill that walks through a structured brainstorming process *with* the
-user. Unlike `/brainstorm-team` (which launches autonomous agents to produce a
+user. Unlike `/brainstorm-team` (extras; it launches autonomous agents to produce a
 research document), this skill is conversational — it thinks out loud, asks questions, and iterates
 on ideas together with the user before producing an implementation plan.
 
@@ -208,7 +208,7 @@ Whichever applies, use that same path everywhere else in this step and in Step 8
 
 **Use the `Write` tool** to save this to `plans/brainstorm-[topic-slug].md` (or
 `docs/plans/<topic-slug>.md` in a skill repo) at the **repo root** (not under `.claude/`) — the
-only location downstream skills (`/sdlc`, `/flowsim`, `/repo-health`, validators) read, and Step
+only location downstream skills (`/sdlc`, `/repo-health`, validators) read, and Step
 7's validation agent reads it too, so do this before Step 7. Create the parent directory first
 if it doesn't exist (Write creates parent dirs automatically).
 
@@ -292,7 +292,7 @@ validated changes with **no git writes**, so it is safe to take without asking.
 **Read `skills/brainstorm/templates/step-8-handoff.md` now** and run it: it carries the
 `.claude/.next-action` sentinel for `/sdlc <plan>` (dedup'd by cmd, skipped only on "save for
 later"), the Stop-hook and no-hook fallbacks, and the three continue options (offer
-`/plan-html`, continue into `/sdlc`, or save for later). Proceed to delivery when the plan has
+`/plan-html` if installed, continue into `/sdlc`, or save for later). Proceed to delivery when the plan has
 clear steps and acceptance criteria; pause for review when it is exploratory.
 
 ## Tone and Style

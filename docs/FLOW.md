@@ -57,7 +57,7 @@ structural checks. No flag.
 
 | Skill | Input | Terminal action | Use when |
 |---|---|---|---|
-| `/task <desc>` | ad-hoc ask | TDD red→green, working tree left for you; **commits only when you ask** | a one-line fix, a small util, a rename — no evals/flowsim |
+| `/task <desc>` | ad-hoc ask | TDD red→green, working tree left for you; **commits only when you ask** | a one-line fix, a small util, a rename — no evals or flow trace |
 | `/sdlc <plan \| task-id \| range \| desc>` | plan, task(s), or ask | full pipeline → **validated tree you commit** | full discipline on work you'll review + commit yourself (e.g. onto an open PR branch); `/sdlc 1-5` runs a queue |
 
 `/sdlc` is the only pipeline skill — it runs every stage and then **stops at the edge of git**,
@@ -95,9 +95,9 @@ first, then the overlays — see [`../AGENTS.md`](../AGENTS.md).
 
 ## Utilities (any time)
 
-`/sdlc-status` (work queue) · `/gotcha` (log a project pitfall) · `/flowsim` (plan⇄code trace) ·
-`/test-check` (run configured tests + log audit) · `/plan-html` (render a plan as shareable HTML) ·
-`/repo-health` (read-only hygiene sweep) · `/dead-code-review`.
+`/sdlc-status` (work queue) · `/gotcha` (log a project pitfall) · `/repo-health` (read-only hygiene sweep). Opt-in extras
+(`setup.sh --extras`): `/test-check` (run configured tests + log audit) · `/plan-html` (render a plan as
+shareable HTML) · `/dead-code-review`. The plan⇄code flow trace runs inside Stage 5.
 
 ## Deeper references
 

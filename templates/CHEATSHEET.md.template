@@ -107,11 +107,10 @@ In parallel, runnable any time:
                       canonical next-step ladder, and a paused run's failure
                       class → drafted fix → --resume re-entry
   /repo-health      → scored sweep, prints the highest-impact next command
-  /dead-code-review → deeper, multi-agent unused-code scan
-  /flowsim {plan}   → trace claimed flows through code, flag drift
-  /test-check       → run tests + log audit
-  /test-check --loop → browser/E2E tests in a bounded fix loop
-  /plan-html {plan} → render any markdown plan as a single-file shareable HTML
+  /dead-code-review → (extras) deeper, multi-agent unused-code scan
+  /test-check       → (extras) run tests + log audit
+  /test-check --loop → (extras) browser/E2E tests in a bounded fix loop
+  /plan-html {plan} → (extras) render any markdown plan as a single-file shareable HTML
   /gotcha "<entry>" → capture a pitfall (also auto-drafted at loop-exit by
                       /task, /sdlc on real traps; injected at
                       /brainstorm start)
@@ -123,7 +122,7 @@ Ideation family — pick by ambiguity, not by topic:
   /brainstorm [topic]      → fast conversational ideation → a plan file
   /brainstorm --vet <mode> → adds a multi-lens vet pass (light|deep|ultra)
                              for ambiguous / high-stakes plans
-  /brainstorm-team [topic] → multi-agent product/competitive research team
+  /brainstorm-team [topic] → (extras) multi-agent product/competitive research team
 ```
 
 ---
@@ -138,14 +137,13 @@ Ideation family — pick by ambiguity, not by topic:
 | `/task "..."` | One-row TDD task | a single bug or small change |
 | `/sdlc-status` | What to do now, from run state + sentinel + TASKS.md; classifies a paused run and drafts the fix | after any interruption, a red run, or a mid-pipeline check-in |
 | `/repo-health` | Hygiene sweep + score | weekly, or pre-release |
-| `/test-check` | Run tests + log audit | before shipping |
-| `/flowsim {plan}` | Plan-vs-code drift check | post-merge sanity |
+| `/test-check` *(extras)* | Run tests + log audit | before shipping |
 | `/gotcha "..."` | Append a pitfall (auto-drafted at loop-exit on real traps) | after a bug bites |
 | `/repo-onboarding` | Regenerate AGENTS.md / project.json | new repo intake |
-| `/dead-code-review` | Multi-agent unused-code scan | pre-cleanup, monthly |
-| `/code-tour` | Why-focused docstrings + a guided reading path (`TOUR.md`) | onboarding someone new to the repo |
-| `/brainstorm-team [topic]` | Multi-agent product/competitive research team | heavy autonomous product research |
-| `/plan-html {plan}` | Render a markdown plan as a shareable single-file HTML page | handing a plan to a stakeholder |
+| `/dead-code-review` *(extras)* | Multi-agent unused-code scan | pre-cleanup, monthly |
+| `/code-tour` *(extras)* | Why-focused docstrings + a guided reading path (`TOUR.md`) | onboarding someone new to the repo |
+| `/brainstorm-team [topic]` *(extras)* | Multi-agent product/competitive research team | heavy autonomous product research |
+| `/plan-html {plan}` *(extras)* | Render a markdown plan as a shareable single-file HTML page | handing a plan to a stakeholder |
 
 ---
 
@@ -162,6 +160,9 @@ Ideation family — pick by ambiguity, not by topic:
 never overwrites `AGENTS.md` / `CLAUDE.md` / `TASKS.md` / `project.json`.
 Use `sync-global.sh` when the plugin route is blocked (e.g. an org policy
 setting `disableSideloadFlags`); don't run it *and* the plugin together.
+
+Commands marked *(extras)* install only with `setup.sh --extras` (or the
+`brainstorm-toolkit-extras` plugin, or `sync-global.sh --extras`).
 
 ---
 

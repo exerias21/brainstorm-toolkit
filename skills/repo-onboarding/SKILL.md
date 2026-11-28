@@ -16,8 +16,8 @@ metadata:
 
 This skill inspects the current repository and generates the config files that
 the rest of the toolkit reads. Run this **once per repo** after dropping the
-toolkit's skills and scripts in place. After it finishes, `/test-check`,
-`/repo-health` and `/sdlc` should work with no further setup.
+toolkit's skills and scripts in place. After it finishes, `/repo-health` and `/sdlc` (and `/test-check`, if the
+extras are installed) should work with no further setup.
 
 ## Output
 
@@ -244,7 +244,7 @@ After the project.json bootstrap, ask the user:
 ### Step 6 — Report
 
 Report what was written and suggest next steps:
-   - "Try `/test-check` to see which steps run."
+   - "Run the configured `test.unit` command (or `/test-check` if installed) to see which steps run."
    - "Start a new feature with `/brainstorm [topic]` or `/task <description>`."
    - "See current work queue with `/sdlc-status`."
 

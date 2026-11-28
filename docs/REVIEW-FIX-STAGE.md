@@ -11,6 +11,9 @@
 > shape. The stage itself shipped and is live — its current contract is
 > `skills/sdlc/templates/stage-5.7-review-fix.md`.
 >
+> The "Stage 5.6 flowsim" named throughout is now the flow trace inside Stage 5 (axis (b) of the
+> plan check); the standalone skill and the 5.6 stage name are retired. The review stage runs after Stage 5 validate.
+>
 > **Target repo:** brainstorm-toolkit (this repo). Owns `skills/sdlc/`,
 > `skills/sdlc/templates/*`, the Copilot/Codex overlays, `docs/CONVENTIONS.md`,
 > `templates/project.json.example`, `README.md`, and `CLAUDE.md`. This plan is implementation-ready: every claim below was checked against the

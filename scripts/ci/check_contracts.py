@@ -107,7 +107,11 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 
 # ── Shared file-set walking convention (mirrors scripts/validate_skills.py) ──
 
-SKILL_TREE_DIRS = ("skills", "copilot", "codex")
+# "extras" holds the opt-in extras plugin (extras/skills/<name>/ plus its overlays under
+# extras/copilot/skills and extras/codex/skills). It ships to consumers who opt in, so it gets
+# the same citation, forbidden-phrase, collapsed-pair, portable-invocation and config-key
+# coverage as skills/. Only the description budget is measured as its own separate set.
+SKILL_TREE_DIRS = ("skills", "copilot", "codex", "extras")
 
 # Cross-Module Touchpoint:
 # evals/skills/fixtures/** is a committed MOCK CONSUMER REPO for
@@ -210,11 +214,15 @@ def citation_scope_files(root: Path) -> list[Path]:
 
 
 def load_only_scope_files(root: Path) -> list[Path]:
-    """The docs/-is-a-load-not-a-cite sub-check is scoped to skills/ only
-    (which already includes skills/sdlc/templates/) -- overlays and agents/
+    """The docs/-is-a-load-not-a-cite sub-check is scoped to skills/ and extras/skills/
+    (skills/ already includes skills/sdlc/templates/) -- overlays and agents/
     are a separate axis the plan doesn't ask this sub-check to cover."""
-    d = root / "skills"
-    return _exclude_fixtures(root, sorted(d.rglob("*.md"))) if d.is_dir() else []
+    files: list[Path] = []
+    for base in ("skills", "extras/skills"):
+        d = root / base
+        if d.is_dir():
+            files.extend(sorted(d.rglob("*.md")))
+    return _exclude_fixtures(root, files)
 
 
 def relposix(root: Path, path: Path) -> str:
@@ -296,10 +304,10 @@ OPEN_LIST_PREFIXES: dict[str, str] = {
     "pipeline.review_fix.*": "collective reference to the review_fix block "
         "(enabled, mode)",
     "logs.*": "collective reference in docs/CONFIG.md's 'which skill reads "
-        "which key' table -- /test-check reads the logs block generically",
+        "which key' table -- the extras /test-check skill reads the logs block generically",
     "eval.*": "collective reference in docs/CONFIG.md's 'which skill reads "
         "which key' table -- /sdlc delegates the whole eval block to "
-        "/test-check",
+        "the extras /test-check skill",
     "pipeline.cleanup.*": "collective reference in docs/CONFIG.md's 'which "
         "skill reads which key' table -- Stage 5.9 reads the cleanup block "
         "generically",
@@ -400,7 +408,7 @@ def check_config_keys(files: list[Path], root: Path, registry: set[str]) -> list
 # and the historical-doc pointer check (~line 700) keep working unchanged.
 CITATION_RE = re.compile(
     r"`(?:(?:bash|sh|python3?|py)\s+)?(?:scripts/py\.sh\s+)?"
-    r"((?:skills|scripts|templates|docs|agents|hooks|examples)/"
+    r"((?:skills|scripts|templates|docs|agents|hooks|examples|extras)/"
     r"[A-Za-z0-9_./-]+\.(?:md|py|sh|json|template|txt))"
     r"(?:\s+[^`]*)?`"
 )
@@ -422,6 +430,12 @@ CITATION_ALLOWLIST: dict[tuple[str, str], str] = {
 def citation_resolves(root: Path, file: Path, ref: str) -> bool:
     if (root / ref).is_file():
         return True
+    # An extras skill cites its own tree in the consumer-install form (`skills/<name>/...`),
+    # which lives under extras/ in this repo. Only a file that is itself under extras/ gets this
+    # fallback: a core skill citing into an extras skill must stay an unresolved citation.
+    if ref.startswith("skills/") and relposix(root, file).startswith("extras/"):
+        if (root / "extras" / ref).is_file():
+            return True
     skill_dir = owning_skill_dir(root, file)
     if skill_dir is not None and (skill_dir / ref).is_file():
         return True
@@ -639,11 +653,12 @@ FRONTMATTER_BLOCK_RE = re.compile(r"\A---\n(.*?)\n---\n", re.DOTALL)
 
 
 def overlay_skill_files(root: Path) -> list[Path]:
-    """copilot/skills/*/SKILL.md and codex/skills/*/SKILL.md only -- the two
-    hand-edited overlay trees. skills/*/SKILL.md (canonical, the Claude install
-    source) legitimately keeps Claude-only keys and must never be flagged."""
+    """copilot/skills/*/SKILL.md and codex/skills/*/SKILL.md (and the same two
+    trees under extras/) only -- the hand-edited overlay trees. skills/*/SKILL.md
+    (canonical, the Claude install source) legitimately keeps Claude-only keys
+    and must never be flagged."""
     files: list[Path] = []
-    for base in ("copilot", "codex"):
+    for base in ("copilot", "codex", "extras/copilot", "extras/codex"):
         d = root / base / "skills"
         if d.is_dir():
             files.extend(sorted(d.glob("*/SKILL.md")))
@@ -1312,13 +1327,18 @@ def parse_yaml_description(frontmatter: str) -> str | None:
 
 
 def _description_budget_scan(root: Path) -> dict[str, tuple[int, list[tuple[str, int]]]]:
-    """{set_name: (total_chars, [(relpath, length), ...])} -- `skills` is the
-    only set measured."""
+    """{set_name: (total_chars, [(relpath, length), ...])} -- `skills` is always
+    measured; `extras/skills` is a SEPARATE second set, measured only when that
+    directory exists. The two are never pooled: a default install loads only the
+    first, so the 7,500-char total is a per-set limit."""
     result: dict[str, tuple[int, list[tuple[str, int]]]] = {}
     sets: list[tuple[str, Path]] = []
     skills_dir = root / "skills"
     if skills_dir.is_dir():
         sets.append(("skills", skills_dir))
+    extras_dir = root / "extras" / "skills"
+    if extras_dir.is_dir():
+        sets.append(("extras/skills", extras_dir))
     for set_name, base in sets:
         total = 0
         per_file: list[tuple[str, int]] = []
@@ -1386,10 +1406,12 @@ def check_body_budget(
     overrides = BODY_BUDGET_OVERRIDES if overrides is None else overrides
     needles = BODY_CRITICAL_NEEDLES if needles is None else needles
     findings: list[Finding] = []
-    skills_dir = root / "skills"
-    if not skills_dir.is_dir():
-        return findings
-    for skill_md in sorted(skills_dir.glob("*/SKILL.md")):
+    skill_mds: list[Path] = []
+    for base in ("skills", "extras/skills"):
+        d = root / base
+        if d.is_dir():
+            skill_mds.extend(sorted(d.glob("*/SKILL.md")))
+    for skill_md in skill_mds:
         rel = relposix(root, skill_md)
         data = skill_md.read_bytes()
         m = FRONTMATTER_BLOCK_RE.match(data.decode("utf-8", errors="replace"))
@@ -1487,7 +1509,7 @@ def recheck_by_warnings(root: Path, today: date | None = None) -> list[str]:
 # plugin-manifest hooks.json read via ${CLAUDE_PLUGIN_ROOT} by every Claude
 # Code install -- distinct from scripts/hooks/*.sh (covered by "scripts"
 # below), which is the hook implementations hooks.json points at.
-SHIPPED_GLOBS = ("skills", "agents", "copilot", "codex", "templates", "scripts", "hooks")
+SHIPPED_GLOBS = ("skills", "agents", "copilot", "codex", "templates", "scripts", "hooks", "extras")
 
 # setup.sh:288-294 copies the whole `scripts/` tree and then strips these two
 # paths back out (scripts/ci/ tests THIS repo's installer, sync-global.sh
@@ -1578,6 +1600,38 @@ def check_version_freshness(root: Path) -> list[Finding]:
     )]
 
 
+def check_extras_version_sync(root: Path) -> list[Finding]:
+    """Fail when extras/.claude-plugin/plugin.json's version drifts from the root
+    plugin.json's version.
+
+    The extras plugin has its own plugin root and its own consumer cache key (Claude Code
+    caches an installed plugin under `<marketplace>/<plugin>/<version>/`), so a forgotten bump
+    there leaves an extras install on stale content with no error. check_version_freshness
+    only reasons about the root plugin.json's git history, so nothing else keeps the two in
+    step. A direct field comparison, deliberately git-independent: it works in a shallow clone.
+    """
+    root_plugin_json = root / ".claude-plugin" / "plugin.json"
+    extras_plugin_json = root / "extras" / ".claude-plugin" / "plugin.json"
+    if not root_plugin_json.is_file() or not extras_plugin_json.is_file():
+        return []
+    try:
+        root_version = json.loads(root_plugin_json.read_text(encoding="utf-8")).get("version")
+        extras_version = json.loads(extras_plugin_json.read_text(encoding="utf-8")).get("version")
+    except (json.JSONDecodeError, OSError):
+        return []
+    if root_version == extras_version:
+        return []
+    return [Finding(
+        path="extras/.claude-plugin/plugin.json", line=1,
+        message=(
+            f"version {extras_version!r} does not match .claude-plugin/plugin.json's "
+            f"version {root_version!r}. Bump both together (and marketplace.json's "
+            "metadata.version) or an extras install sticks on stale content with no error."
+        ),
+        check="extras-version-sync",
+    )]
+
+
 def run_all(root: Path, phrases_file: Path) -> dict[str, list[Finding]]:
     files = scope_files(root)
     cite_files = citation_scope_files(root)
@@ -1593,6 +1647,7 @@ def run_all(root: Path, phrases_file: Path) -> dict[str, list[Finding]]:
         "collapsed-pairs": check_collapsed_pairs(files, root),
         "portable-frontmatter": check_portable_frontmatter(overlay_skill_files(root), root),
         "version-freshness": check_version_freshness(root),
+        "extras-version-sync": check_extras_version_sync(root),
         "doc-status-markers": check_doc_status_markers(doc_files, root),
         "no-cardinality": check_cardinality_claims(cardinality_scope_files(root), root),
         "header-list-count": check_header_list_counts(header_list_scope_files(root), root),
@@ -2029,6 +2084,39 @@ def self_test_description_budget_warning() -> bool:
     return ok
 
 
+def self_test_extras_set() -> bool:
+    """The extras tree is its own description set (two sets of 8 x ~540 chars, 8640 chars pooled,
+    each under the 7500 cap: zero findings; a ninth extras skill pushes only `extras/skills` over),
+    and its manifest version must match the root plugin's."""
+    with tempfile.TemporaryDirectory(prefix="check_contracts_selftest_extras_") as tmp:
+        root = Path(tmp)
+        core_dir = root / "skills"
+        extras_dir = root / "extras" / "skills"
+        core_dir.mkdir(parents=True)
+        extras_dir.mkdir(parents=True)
+        for i in range(8):
+            _write_description_budget_skill(core_dir, f"core{i:02d}", _filler_description(540))
+            _write_description_budget_skill(extras_dir, f"extra{i:02d}", _filler_description(540))
+        separate = check_description_budget(root)
+        for i in range(8, 14):
+            _write_description_budget_skill(extras_dir, f"extra{i:02d}", _filler_description(540))
+        over = check_description_budget(root)
+        (root / ".claude-plugin").mkdir()
+        (root / ".claude-plugin" / "plugin.json").write_text(json.dumps({"version": "1.0.0"}), encoding="utf-8")
+        (root / "extras" / ".claude-plugin").mkdir()
+        (root / "extras" / ".claude-plugin" / "plugin.json").write_text(json.dumps({"version": "0.9.0"}), encoding="utf-8")
+        drift = check_extras_version_sync(root)
+
+    ok = (len(separate) == 0 and len(over) == 1 and over[0].path.startswith("extras/skills")
+          and len(drift) == 1)
+    status = "OK" if ok else "FAIL"
+    print(
+        f"[{status}] extras set: expected 0 findings for two separate in-budget sets, 1 for an "
+        f"over-budget extras set, 1 version drift; caught {len(separate)}, {len(over)}, {len(drift)}"
+    )
+    return ok
+
+
 def self_test_body_budget() -> bool:
     """An oversize body is caught; an override for that skill clears it; a
     critical needle placed past the window is caught, one inside is not."""
@@ -2184,6 +2272,8 @@ def self_test() -> int:
     if not self_test_description_budget_warning():
         ok = False
     if not self_test_body_budget():
+        ok = False
+    if not self_test_extras_set():
         ok = False
 
     if not ok:

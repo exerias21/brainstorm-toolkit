@@ -1,6 +1,7 @@
 {
   "name": "docstring-sync-legacy",
   "fixture": "legacy-docstrings",
+  "extras": true,
   "prompt": "/docstring-sync -- pre-approved: apply every certain finding without asking for confirmation.",
   "max_budget_usd": 4.0,
   "assertions": [

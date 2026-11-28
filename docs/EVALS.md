@@ -38,7 +38,7 @@ Runs in the `setup-roundtrip` CI workflow on every push and PR. Seconds, not dol
 For a *consumer* repo's own features (not this toolkit's skills): drop fixture/expected JSON
 pairs under `evals/<feature>/` and a pytest file under `tests/eval/`, and
 `python scripts/eval-runner.py --feature all` runs both layers and diffs actual vs. expected
-JSON. No model calls unless the feature under test makes one. See `skills/test-check/SKILL.md`
+JSON. No model calls unless the feature under test makes one. See `extras/skills/test-check/SKILL.md`
 step 6 and `.claude/project.json`'s `eval.runner` key.
 
 ## Tier 2 — headless outcome evals on a fixture repo (`scripts/ci/skill-eval.py`)
@@ -89,7 +89,9 @@ Drop a JSON file at `evals/skills/cases/<name>.json`:
 Optional keys: `repeat` (run the same prompt N times against the same fixture copy before
 asserting — used by `gotcha-dedup` to prove dedup, not duplication); `pre_setup_remove`
 (paths deleted from the fixture copy before `setup.sh` runs — used by `repo-onboarding-keys`
-to simulate a repo with no `.claude/project.json` yet); `fixture` (the fixture directory name
+to simulate a repo with no `.claude/project.json` yet); `extras: true` (install with
+`setup.sh --extras`; required by a case that launches an opt-in skill such as `/plan-html` or
+`/docstring-sync`, which a default install does not carry); `fixture` (the fixture directory name
 under `evals/skills/fixtures/`, default `mini-fastapi` — every case that omits it is
 byte-for-byte unchanged; an unknown name is an immediate, loud `SystemExit`, the same class of
 hard stop an unknown `--case` name already gives).
@@ -164,7 +166,7 @@ machines, `python` on some CI images that ship only `python3`.
 ## Why no LLM graders (yet)
 
 Every assertion across all three tiers is a file, git, or transcript check — deterministic,
-free to re-run, and immune to grader drift. `/flowsim`'s core claim (every anchor is a real
+free to re-run, and immune to grader drift. The flow trace's core claim (every anchor is a real
 `file:line`) is deterministic too and can be added as a Tier 2 case later.
 `/brainstorm`-shaped conversational skills are the harder case: judging a brainstorm's quality
 needs a human review loop, not a rubric, so that's deferred rather than faked with an LLM

@@ -1,0 +1,430 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Toolkit Flow Map</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700&family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap">
+<style>
+/* Layout: a pipeline board. Phase rail across the top, the selected step's detail beside it,
+   then the skills inventory and the change log as tabs. */
+:root {
+  --bg: #f5f6f9;
+  --panel: #ffffff;
+  --ink: #18202e;
+  --muted: #5a6478;
+  --line: #d9dee8;
+  --accent: #2f55c4;
+  --accent-soft: #e6ecfb;
+  --ok: #1f7a4d;   --ok-soft: #e1f2e9;
+  --plan: #9a5b00; --plan-soft: #fbefdc;
+  --gone: #b3343a; --gone-soft: #f9e3e4;
+  --extra: #6b4fa3; --extra-soft: #eee8f8;
+  --font-display: "Bricolage Grotesque", "Segoe UI", system-ui, sans-serif;
+  --font-body: "IBM Plex Sans", "Segoe UI", system-ui, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, Consolas, monospace;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #11151d; --panel: #181e29; --ink: #e6e9f0; --muted: #9aa3b5; --line: #2b3342;
+    --accent: #7d9bf0; --accent-soft: #1f2a46;
+    --ok: #5cc48f; --ok-soft: #173326; --plan: #e3a74a; --plan-soft: #3a2b12;
+    --gone: #ec7d82; --gone-soft: #3d1c1f; --extra: #b49be6; --extra-soft: #2b2340;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #11151d; --panel: #181e29; --ink: #e6e9f0; --muted: #9aa3b5; --line: #2b3342;
+  --accent: #7d9bf0; --accent-soft: #1f2a46;
+  --ok: #5cc48f; --ok-soft: #173326; --plan: #e3a74a; --plan-soft: #3a2b12;
+  --gone: #ec7d82; --gone-soft: #3d1c1f; --extra: #b49be6; --extra-soft: #2b2340;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; }
+body {
+  background: var(--bg); color: var(--ink);
+  font: 15px/1.55 var(--font-body);
+  padding-block: 28px 56px;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+}
+.wrap { max-width: 1180px; margin: 0 auto; display: grid; gap: 22px; }
+h1, h2, h3 { font-family: var(--font-display); text-wrap: balance; margin: 0; }
+h1 { font-size: clamp(1.7rem, 3.4vw, 2.4rem); font-weight: 700; letter-spacing: -0.01em; }
+h2 { font-size: 1.25rem; font-weight: 700; }
+h3 { font-size: 1.05rem; font-weight: 700; }
+p { margin: 0; }
+code, .mono { font-family: var(--font-mono); font-size: 0.86em; }
+header { display: grid; gap: 10px; }
+.lede { color: var(--muted); max-width: 70ch; }
+.meta { display: flex; flex-wrap: wrap; gap: 8px; font-family: var(--font-mono); font-size: 12px; color: var(--muted); }
+.meta span { border: 1px solid var(--line); border-radius: 4px; padding: 2px 8px; background: var(--panel); }
+
+/* controls */
+.controls { display: flex; flex-wrap: wrap; gap: 14px; align-items: center; justify-content: space-between; }
+.seg { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; background: var(--panel); }
+.seg button { font: 500 13px var(--font-body); color: var(--muted); background: none; border: 0; padding: 8px 14px; cursor: pointer; }
+.seg button[aria-pressed="true"] { background: var(--accent); color: #fff; }
+.seg button:focus-visible, .node:focus-visible, .tab:focus-visible, .chip:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.legend { display: flex; flex-wrap: wrap; gap: 8px; }
+.chip { font: 500 12px var(--font-body); border-radius: 999px; padding: 3px 10px; border: 1px solid transparent; white-space: nowrap; }
+button.chip { cursor: pointer; }
+.chip[aria-pressed="false"] { opacity: .45; }
+.s-shipped { background: var(--ok-soft); color: var(--ok); }
+.s-planned { background: var(--plan-soft); color: var(--plan); }
+.s-removed { background: var(--gone-soft); color: var(--gone); }
+.s-extras  { background: var(--extra-soft); color: var(--extra); }
+.s-same    { background: var(--accent-soft); color: var(--accent); }
+
+/* board */
+.board { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 380px); gap: 18px; align-items: start; }
+@media (max-width: 900px) { .board { grid-template-columns: minmax(0, 1fr); } }
+.flow { display: grid; gap: 14px; min-width: 0; }
+.phase { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 14px; display: grid; gap: 10px; min-width: 0; }
+.phase-head { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+.phase-head p { color: var(--muted); font-size: 13px; }
+.lane { display: flex; flex-wrap: wrap; gap: 8px; align-items: stretch; }
+.node {
+  position: relative; text-align: left; cursor: pointer; min-width: 0;
+  flex: 1 1 150px; max-width: 230px;
+  background: var(--bg); color: var(--ink);
+  border: 1px solid var(--line); border-radius: 9px; padding: 9px 10px 10px;
+  font: inherit; display: grid; gap: 4px; align-content: start;
+}
+.node:hover { border-color: var(--accent); }
+.node[aria-selected="true"] { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-soft); }
+.node .num { font-family: var(--font-mono); font-size: 11px; color: var(--muted); }
+.node .name { font-weight: 600; font-size: 14px; line-height: 1.25; }
+.node .tags { display: flex; flex-wrap: wrap; gap: 4px; }
+.node .tags .chip { font-size: 10.5px; padding: 1px 7px; }
+.node.is-removed .name { text-decoration: line-through; color: var(--muted); }
+.node.dim { opacity: .28; }
+.arrow { align-self: center; color: var(--muted); font-family: var(--font-mono); font-size: 13px; }
+.hookrail { display: flex; flex-wrap: wrap; gap: 6px; }
+.hook { font-family: var(--font-mono); font-size: 11.5px; border: 1px dashed var(--line); border-radius: 6px; padding: 3px 8px; color: var(--muted); }
+.hook.lit { border-style: solid; border-color: var(--accent); color: var(--accent); background: var(--accent-soft); }
+
+/* detail */
+.detail { position: sticky; top: calc(env(safe-area-inset-top, 0px) + 12px); background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 18px; display: grid; gap: 12px; min-width: 0; }
+@media (max-width: 900px) { .detail { position: static; } }
+.detail .eyebrow { font-family: var(--font-mono); font-size: 11.5px; color: var(--muted); letter-spacing: .04em; text-transform: uppercase; }
+.detail ul { margin: 0; padding-left: 18px; display: grid; gap: 6px; }
+.detail .block { display: grid; gap: 6px; }
+.detail .block h4 { margin: 0; font: 600 12px var(--font-body); color: var(--muted); text-transform: uppercase; letter-spacing: .05em; }
+.evidence { border-left: 3px solid var(--plan); background: var(--plan-soft); padding: 8px 10px; border-radius: 0 6px 6px 0; font-size: 13.5px; }
+.files { font-family: var(--font-mono); font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
+
+/* tabs */
+.tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+.tab { font: 600 14px var(--font-body); color: var(--muted); background: none; border: 0; border-bottom: 2px solid transparent; padding: 8px 12px; cursor: pointer; margin-bottom: -1px; }
+.tab[aria-selected="true"] { color: var(--ink); border-bottom-color: var(--accent); }
+.panel { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 18px; min-width: 0; }
+
+/* skills table */
+.tablewrap { overflow-x: auto; }
+table { width: 100%; border-collapse: collapse; font-size: 14px; min-width: 560px; }
+th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--line); vertical-align: middle; }
+th { font: 600 12px var(--font-body); color: var(--muted); text-transform: uppercase; letter-spacing: .05em; }
+td.num { font-family: var(--font-mono); font-variant-numeric: tabular-nums; text-align: right; white-space: nowrap; }
+.bar { height: 8px; border-radius: 4px; background: var(--accent); min-width: 2px; }
+.barcell { width: 32%; }
+.bartrack { background: var(--line); border-radius: 4px; overflow: hidden; }
+
+/* changelog */
+.log { display: grid; gap: 14px; }
+.log section { display: grid; gap: 8px; }
+.log ul { margin: 0; padding-left: 18px; display: grid; gap: 5px; }
+.note { color: var(--muted); font-size: 13px; }
+footer { color: var(--muted); font-size: 12.5px; display: grid; gap: 4px; }
+@media (prefers-reduced-motion: no-preference) { .node, .chip, .tab { transition: border-color .15s, opacity .15s, background .15s; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>Toolkit Flow Map</h1>
+    <p class="lede">How brainstorm-toolkit moves work from an idea to a validated tree, what shipped in 0.18.49, and what the 2026-11-27 skill audit plans to change. Pick a step to see what it does, what changes, and the evidence behind it.</p>
+    <div class="meta"><span>shipped: 0.18.49 · 2f7f377</span><span>plan: docs/plans/skill-audit-2026-11-27.md</span><span>evidence: 2,473 sessions (Windows + WSL)</span></div>
+  </header>
+
+  <div class="controls">
+    <div class="seg" role="group" aria-label="Which toolkit to show">
+      <button type="button" id="view-today" aria-pressed="false">Today (0.18.49)</button>
+      <button type="button" id="view-after" aria-pressed="true">After the audit</button>
+    </div>
+    <div class="legend" role="group" aria-label="Highlight changes">
+      <button type="button" class="chip s-shipped" data-filter="shipped" aria-pressed="true">Shipped 0.18.49</button>
+      <button type="button" class="chip s-planned" data-filter="planned" aria-pressed="true">Planned</button>
+      <button type="button" class="chip s-removed" data-filter="removed" aria-pressed="true">Removed</button>
+      <button type="button" class="chip s-same" data-filter="same" aria-pressed="true">Unchanged</button>
+    </div>
+  </div>
+
+  <div class="board">
+    <div class="flow" id="flow"></div>
+    <aside class="detail" id="detail" aria-live="polite"></aside>
+  </div>
+
+  <div>
+    <div class="tabs" role="tablist">
+      <button type="button" class="tab" role="tab" id="tab-skills" aria-selected="true" aria-controls="panel-skills">Skills: core, extras, removed</button>
+      <button type="button" class="tab" role="tab" id="tab-log" aria-selected="false" aria-controls="panel-log">What changed</button>
+    </div>
+    <div class="panel" id="panel-skills" role="tabpanel" aria-labelledby="tab-skills"></div>
+    <div class="panel" id="panel-log" role="tabpanel" aria-labelledby="tab-log" hidden></div>
+  </div>
+
+  <footer>
+    <p>Usage counts come from Claude Code transcripts on one developer's machines (mostly the bdt-rewrite project), so "unused" means unused there. Template open rates are an upper bound: a template merely named in a sub-agent prompt also counts.</p>
+    <p>Planned items are not built yet. Their status moves to shipped as each plan phase lands.</p>
+  </footer>
+</div>
+
+<script>
+(function () {
+  // status: same | shipped | planned | removed. "today" hides planned-only items; "after" hides removed ones.
+  var PHASES = [
+    { id: "ideate", title: "Ideate", sub: "/brainstorm turns a seed into a plan file", nodes: [
+      { id: "bs-seed", num: "Step 1", name: "Clarify the seed", status: "planned",
+        what: "Asks plan-shaping questions in rounds ordered by dependency, each with a recommended answer. Skips the interview when the seed is already concrete.",
+        change: ["--grill flag (planned): a relentless interview that runs until no decision is open, also grills the chosen approach, and waits for your explicit confirmation before the plan is written. Adapted from Matt Pocock's MIT-licensed grilling skill.", "Every round uses a numbered format: ❓ Qn title and body, then ➡️ the recommendation, worded so “yes” accepts it."],
+        evidence: "/brainstorm launched in 17 bdt sessions. Step 1 already carried about 70% of grilling; the flag adds the always-on interview and the confirmation gate.",
+        files: "skills/brainstorm/SKILL.md, skills/brainstorm/templates/grill.md (new)" },
+      { id: "bs-explore", num: "Steps 2-4", name: "Ground in code, generate options", status: "same",
+        what: "Reads the live code (not just AGENTS.md), finds the closest existing patterns, then offers 2-3 conventional approaches plus four wildcard lenses run in parallel.",
+        change: [], evidence: "", files: "skills/brainstorm/SKILL.md" },
+      { id: "bs-plan", num: "Steps 6-8", name: "Write, validate, size the plan", status: "same",
+        what: "Writes plans/brainstorm-<slug>.md (docs/plans/ in a skill repo), adds TASKS.md rows, sends a fresh-context agent to validate the plan, prints a plan-size line and drops a /sdlc next-action.",
+        change: ["The /plan-html offer at Step 8 appears only when that skill is installed (it moves to extras)."], evidence: "plan.md.template was opened in 58% of /brainstorm sessions.", files: "skills/brainstorm/SKILL.md, templates/step-8-handoff.md" }
+    ]},
+    { id: "deliver", title: "Deliver", sub: "/sdlc runs the plan and leaves a validated tree; you commit", nodes: [
+      { id: "s0", num: "Stage 0", name: "Resolve input", status: "planned", hooks: [],
+        what: "Resolves a plan file, task id, range or description, and opens the run's state envelope (.claude/pipeline/<slug>/run.json).",
+        change: ["Prints one line with every resolved model tier at the start, e.g. tiers: implement=sonnet test-runner=haiku review=opus (cap: none)."],
+        evidence: "You restated tiers by hand in four sessions (“should the test runner be pinned to haiku?”, “sonnet review, no opus”).",
+        files: "skills/sdlc/SKILL.md, codex/ and copilot/ overlays" },
+      { id: "s15", num: "Stage 1.5", name: "Sanity check", status: "planned", hooks: ["stage-template"],
+        what: "Checks the plan's premises against the live code before anything is written.",
+        change: ["Its template is injected by the stage-template hook when the envelope enters sanity-check."], evidence: "Template opened in 14% of 42 /sdlc sessions.", files: "templates/stage-1.5-sanity-check.md" },
+      { id: "s2", num: "Stage 2", name: "Implement", status: "planned", hooks: ["stage-template", "enforce-model-cap"],
+        what: "A gate picks one implement agent or a fan-out (2a decompose, 2b dispatch, 2c converge). The model cap hook can rewrite an over-cap dispatch.",
+        change: ["stage-2-gate.md and stage-2-implement.md are injected on entry (planned)."], evidence: "Each opened in 9% of /sdlc sessions.", files: "templates/stage-2-*.md" },
+      { id: "s3", num: "Stage 3", name: "Generate evals", status: "same", hooks: [],
+        what: "Runs only when eval.runner is configured.", change: [], evidence: "", files: "templates/stage-3-evals.md" },
+      { id: "s5", num: "Stage 5", name: "Validate + flow trace", status: "planned", hooks: ["stage-template", "stop-gate"],
+        what: "Runs the tests in a Haiku test-runner, then sends plan-conformance-validator two separate checks: (a) every requirement met, partial or missing; (b) the flow trace, which follows each flow the plan names through the code and flags MISMATCH, UNCLEAR or MISSING. The fix loop runs here.",
+        change: ["The flow trace is now the only home of the flowsim idea: the standalone /flowsim skill is deleted.", "stage-5-validate.md and fix-loop.md are injected on entry, so the validator is actually dispatched.", "New advisory section: flows this change touches that the plan never mentions (dead branch, bypass path, ordering hazard, double write). It never gates."],
+        evidence: "The flow trace caught a real MISSING wiring step and a MISMATCH in bdt, but ran in only 13 of 56 validations; about two in three runs with a plan skipped it. stage-5-validate.md was opened in 11% of runs.",
+        files: "templates/stage-5-validate.md, agents/plan-conformance-validator.md" },
+      { id: "s57", num: "Stage 5.7-5.8", name: "Review and fix (opt-in)", status: "planned", hooks: ["stage-template"],
+        what: "Adversarial multi-lens review on a different model axis, then a fix loop over confirmed findings. Off unless pipeline.review_fix.enabled.",
+        change: ["Injected on entry only when the review is enabled."], evidence: "Template opened in 21% of /sdlc sessions (bdt has review on).", files: "templates/stage-5.7-review-fix.md" },
+      { id: "s59", num: "Stage 5.9", name: "Cleanup pass", status: "same", hooks: [],
+        what: "A scoped cleanup of the run's own diff (not a repo-wide sweep).", change: [], evidence: "", files: "templates/stage-5.9-cleanup.md" },
+      { id: "s6", num: "Stages 6-7", name: "Hand off and report", status: "planned", hooks: ["stage-template", "next-action", "run-cost-report"],
+        what: "Leaves the validated changes in your working tree with a suggested commit message. No git writes, ever. The report summarises tests, plan check, flow trace and cost.",
+        change: ["stage-6-handoff.md injected on entry (planned)."], evidence: "Template opened in 21% of /sdlc sessions.", files: "templates/stage-6-handoff.md, stage-7-report.md" },
+      { id: "flowsim", num: "Stage 5.6 (retired)", name: "/flowsim skill", status: "removed", hooks: [],
+        what: "A standalone skill that traced the plan's claimed flow through the source.",
+        change: ["Deleted. Its trace already runs inside Stage 5 as check (b), which is where it stays and gets wider."],
+        evidence: "0 launches in 2,473 sessions; the same trace ran 13 times inside Stage 5.", files: "skills/flowsim/ (deleted), docs/CONVENTIONS.md migration entry" }
+    ]},
+    { id: "parallel", title: "Parallel lanes", sub: "orchestrate-parallel-agents, for disjoint work only", nodes: [
+      { id: "p-route", num: "Section 1", name: "Route by the work's shape", status: "shipped",
+        what: "Decides whether to parallelise at all.",
+        change: ["Routing table: one small change → /task; dependent steps → /sdlc, one writer; a backlog → /sdlc --queue; fixed steps → a script; research → background subagents; disjoint files → lanes.", "“Dependent steps run serially”: a step that needs the last step's result goes to the same writer next."],
+        evidence: "Shipped in 0.18.49.", files: "skills/orchestrate-parallel-agents/SKILL.md" },
+      { id: "p-lane", num: "Sections 5-6", name: "Open a lane, brief the writer", status: "shipped",
+        what: "One git worktree per writer, a brief with owned and forbidden paths, a fast test command and the shell rules.",
+        change: ["Test-integrity section in every brief: never weaken an assertion, skip, retry, sleep, mock the code under test, or make code detect the tests. A wrong test is reported, never worked around.", "Hand-backs cite repo-relative path:line."],
+        evidence: "Prompted by two bdt incidents where a worker bent product code around a test (a Proxy reading the call stack; a probe for a mocked function).", files: "references/brief-template.md" },
+      { id: "p-verify", num: "Section 9", name: "Verify", status: "shipped",
+        what: "A read-only verifier reviews each lane before it lands.",
+        change: ["New verifier brief: scope, tests still test the same thing, code that detects tests (one git diff -G per marker), tests pass, every cited line opened. Verdicts: accept, fix, reject.", "lanes.sh verify prints a “tests changed” reading list with line counts."],
+        evidence: "Shipped in 0.18.49; a haiku runner allowlisted to git diff ran the -G check with no denials.", files: "references/verifier-brief.md, scripts/lanes.sh" },
+      { id: "p-land", num: "Sections 10-12", name: "Land, watch, rotate", status: "shipped",
+        what: "One serial merge queue moves the target by compare-and-swap after the full gate. Runners resume and rotate.",
+        change: ["lanes.sh list shows quiet=<N>m from the branch reflog and STALE past 60 minutes for a lane that is not held."],
+        evidence: "On bdt today: 9 of 10 open lanes STALE, 4 of them with unlanded commits.", files: "scripts/lanes.sh, references/lanes-and-hooks.md" }
+    ]},
+    { id: "around", title: "Around the loop", sub: "status, handoff and the always-loaded listing", nodes: [
+      { id: "status", num: "/sdlc-status", name: "Status readout", status: "planned",
+        what: "Reads TASKS.md and pipeline envelopes directly.",
+        change: ["Prints quiet <N>m for each running envelope and STALLED? at 30 minutes or more."], evidence: "“can't still be in validation - been 24 hours?”", files: "skills/sdlc-status/SKILL.md" },
+      { id: "handoff", num: "/session-handoff", name: "Session hand-off", status: "planned",
+        what: "Writes a hand-off re-measured from git, TASKS.md, lanes, runners and envelopes.",
+        change: ["Reads STALE from lanes.sh list (shipped).", "Ends with a fenced, paste-ready prompt for the next session (planned)."], evidence: "“the session handoff should also include 'next steps, whats in flight' in a prompt format.”", files: "skills/session-handoff/SKILL.md" },
+      { id: "listing", num: "Every session", name: "Skill listing", status: "planned",
+        what: "Every installed skill's description loads into every session, whether or not it runs.",
+        change: ["Six unused skills move to the opt-in brainstorm-toolkit-extras plugin; /flowsim is deleted. About 3.3k characters (44%) leave the listing."], evidence: "Descriptions total about 7,600 characters today.", files: ".claude-plugin/marketplace.json, extras/, setup.sh --extras" }
+    ]}
+  ];
+  var HOOKS = [
+    { id: "next-action", label: "next-action.sh · Stop" },
+    { id: "run-cost-report", label: "run-cost-report.sh · Stop" },
+    { id: "stop-gate", label: "stop-gate.sh · Stop (opt-in)" },
+    { id: "reseed-context", label: "reseed-context.sh · SessionStart" },
+    { id: "enforce-model-cap", label: "enforce-model-cap.sh · PreToolUse Agent (opt-in)" },
+    { id: "ask-gate", label: "ask-gate.sh · PreToolUse AskUserQuestion (opt-in)" },
+    { id: "stage-template", label: "stage-template.sh · PostToolUse Bash (planned, opt-in)", planned: true }
+  ];
+  var SKILLS = [
+    ["sdlc", "core", 38, 32], ["brainstorm", "core", 14, 14], ["task", "core", 11, 8],
+    ["orchestrate-parallel-agents", "core", 2, 29], ["session-handoff", "core", 2, 7], ["sdlc-status", "core", 2, 6],
+    ["repo-onboarding", "core", 1, 3], ["repo-health", "core", 0, 3], ["gotcha", "core", 0, 3],
+    ["plan-html", "extras", 1, 0], ["brainstorm-team", "extras", 0, 0], ["code-tour", "extras", 0, 0],
+    ["docstring-sync", "extras", 0, 0], ["test-check", "extras", 0, 0], ["dead-code-review", "extras", 0, 1],
+    ["flowsim", "removed", 0, 0]
+  ];
+  var LOG = [
+    { title: "Shipped in 0.18.49 (2f7f377)", cls: "s-shipped", items: [
+      "Lane brief: test-integrity rules and path:line hand-backs.",
+      "New verifier brief (references/verifier-brief.md) with accept, fix and reject defined.",
+      "Routing table and “dependent steps run serially” in orchestrate-parallel-agents section 1, inside the 18,000-byte skill budget.",
+      "lanes.sh list: quiet=<N>m and STALE; lanes.sh verify: tests-changed list; usage range pinned by a test.",
+      "CI pins that fail if either test-integrity sentence is deleted." ]},
+    { title: "Planned: skill audit, phase 1 (layout)", cls: "s-planned", items: [
+      "Port the extras plugin wiring from the unmerged feat/extras-plugin-v2 branch.",
+      "Move six unused skills to extras/skills/; setup.sh --extras installs them.",
+      "Delete /flowsim; rename Stage 5's “flowsim” to “flow trace” by hand; retire the Stage 5.6 name." ]},
+    { title: "Planned: phases 2-4", cls: "s-planned", items: [
+      "Tier summary line at the start of /sdlc and /task.",
+      "/sdlc-status stalled-run flag; /session-handoff paste-ready prompt.",
+      "stage-template.sh hook injects each stage's template once when run.json changes stage. All 667 run.json writes seen went through Bash, so it watches Bash.",
+      "Flow trace gains an advisory “unplanned flows” section.",
+      "/brainstorm --grill and the numbered question format." ]},
+    { title: "Decided against", cls: "s-removed", items: [
+      "Deleting the six unused skills: the repo is public, so they stay one flag away.",
+      "Grill on by default: it undoes the skip-when-concrete gate.",
+      "Shrinking the big /sdlc templates now: an unread template costs nothing; making it load is what changes behaviour.",
+      "Force-pushing to strip an attribution line: main is protected." ]}
+  ];
+
+  var view = "after";
+  var filters = { shipped: true, planned: true, removed: true, same: true };
+  var selected = "s5";
+  var flowEl = document.getElementById("flow");
+  var detailEl = document.getElementById("detail");
+
+  function esc(s) { return String(s).replace(/[&<>"]/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]; }); }
+  function statusLabel(s) { return { shipped: "Shipped", planned: "Planned", removed: "Removed", same: "Unchanged" }[s]; }
+  function visible(n) {
+    if (view === "today" && n.status === "removed") return { show: true, asToday: true };
+    if (view === "after" && n.status === "removed") return { show: true, asToday: false };
+    return { show: true, asToday: view === "today" };
+  }
+  function effectiveStatus(n) {
+    if (view === "today") return n.status === "shipped" ? "shipped" : "same";
+    return n.status;
+  }
+  function findNode(id) { for (var i = 0; i < PHASES.length; i++) for (var j = 0; j < PHASES[i].nodes.length; j++) if (PHASES[i].nodes[j].id === id) return PHASES[i].nodes[j]; return null; }
+
+  function renderFlow() {
+    var html = "";
+    PHASES.forEach(function (ph) {
+      html += '<section class="phase" aria-label="' + esc(ph.title) + '"><div class="phase-head"><h2>' + esc(ph.title) + '</h2><p>' + esc(ph.sub) + '</p></div><div class="lane" role="listbox" aria-label="' + esc(ph.title) + ' steps">';
+      ph.nodes.forEach(function (n, i) {
+        if (view === "today" && n.id === "flowsim") { /* today: show flowsim as a live skill */ }
+        var st = effectiveStatus(n);
+        if (view === "today" && n.status === "removed") st = "same";
+        var dim = !filters[st];
+        var cls = "node" + (view === "after" && n.status === "removed" ? " is-removed" : "") + (dim ? " dim" : "");
+        if (i > 0 && ph.id === "deliver" && n.id !== "flowsim") html += '<span class="arrow" aria-hidden="true">→</span>';
+        html += '<button type="button" role="option" class="' + cls + '" data-id="' + n.id + '" aria-selected="' + (n.id === selected) + '">' +
+          '<span class="num">' + esc(n.num) + '</span><span class="name">' + esc(n.name) + '</span>' +
+          '<span class="tags"><span class="chip s-' + st + '">' + statusLabel(st) + '</span></span></button>';
+      });
+      html += "</div>";
+      if (ph.id === "deliver") {
+        var lit = (findNode(selected) || {}).hooks || [];
+        html += '<div class="hookrail" aria-label="Hooks">';
+        HOOKS.forEach(function (h) {
+          if (h.planned && view === "today") return;
+          html += '<span class="hook' + (lit.indexOf(h.id) >= 0 ? " lit" : "") + '">' + esc(h.label) + "</span>";
+        });
+        html += "</div>";
+      }
+      html += "</section>";
+    });
+    flowEl.innerHTML = html;
+  }
+
+  function renderDetail() {
+    var n = findNode(selected);
+    if (!n) { detailEl.innerHTML = "<p>Pick a step.</p>"; return; }
+    var st = effectiveStatus(n);
+    if (view === "today" && n.status === "removed") st = "same";
+    var showChange = view === "after" || n.status === "shipped";
+    var h = '<div class="eyebrow">' + esc(n.num) + '</div><h3>' + esc(n.name) + '</h3><div><span class="chip s-' + st + '">' + statusLabel(st) + '</span></div>';
+    h += '<div class="block"><h4>What it does</h4><p>' + esc(n.what) + "</p></div>";
+    if (n.change.length) {
+      if (showChange) {
+        h += '<div class="block"><h4>' + (n.status === "shipped" ? "What shipped" : n.status === "removed" ? "What happens" : "What changes") + "</h4><ul>" + n.change.map(function (c) { return "<li>" + esc(c) + "</li>"; }).join("") + "</ul></div>";
+      } else {
+        h += '<p class="note">Switch to “After the audit” to see the planned change.</p>';
+      }
+    }
+    if (n.evidence) h += '<div class="evidence">' + esc(n.evidence) + "</div>";
+    if (n.hooks && n.hooks.length) h += '<div class="block"><h4>Hooks at this step</h4><p class="files">' + n.hooks.filter(function (x) { return !(x === "stage-template" && view === "today"); }).join(", ") + "</p></div>";
+    if (n.files) h += '<div class="block"><h4>Files</h4><p class="files">' + esc(n.files) + "</p></div>";
+    detailEl.innerHTML = h;
+  }
+
+  function renderSkills() {
+    var max = 38, rows = "";
+    SKILLS.forEach(function (s) {
+      var tier = s[1];
+      var shownTier = view === "today" ? "core" : tier;
+      var chip = shownTier === "core" ? '<span class="chip s-same">Core</span>' : shownTier === "extras" ? '<span class="chip s-extras">Extras</span>' : '<span class="chip s-removed">Removed</span>';
+      rows += "<tr><td><code>/" + esc(s[0]) + "</code></td><td>" + chip + '</td><td class="num">' + s[2] + '</td><td class="barcell"><div class="bartrack"><div class="bar" style="width:' + Math.max(1, s[2] / max * 100) + '%"></div></div></td><td class="num">' + s[3] + "</td></tr>";
+    });
+    document.getElementById("panel-skills").innerHTML =
+      '<p class="note" style="margin-bottom:10px">' + (view === "today" ? "Today every skill installs by default." : "After the audit a default install carries the nine core skills; extras are one flag away; /flowsim is gone.") + "</p>" +
+      '<div class="tablewrap"><table><thead><tr><th>Skill</th><th>Install</th><th style="text-align:right">Sessions launched</th><th>Launches</th><th style="text-align:right">SKILL.md opened</th></tr></thead><tbody>' + rows + "</tbody></table></div>";
+  }
+
+  function renderLog() {
+    document.getElementById("panel-log").innerHTML = '<div class="log">' + LOG.map(function (g) {
+      return '<section><h3><span class="chip ' + g.cls + '">' + esc(g.title) + "</span></h3><ul>" + g.items.map(function (i) { return "<li>" + esc(i) + "</li>"; }).join("") + "</ul></section>";
+    }).join("") + "</div>";
+  }
+
+  function renderAll() { renderFlow(); renderDetail(); renderSkills(); renderLog(); }
+
+  flowEl.addEventListener("click", function (e) {
+    var b = e.target.closest(".node"); if (!b) return;
+    selected = b.getAttribute("data-id"); renderFlow(); renderDetail();
+    var again = flowEl.querySelector('.node[data-id="' + selected + '"]'); if (again) again.focus();
+  });
+  function setView(v) {
+    view = v;
+    document.getElementById("view-today").setAttribute("aria-pressed", v === "today");
+    document.getElementById("view-after").setAttribute("aria-pressed", v === "after");
+    try { localStorage.setItem("tfm-view", v); } catch (e) {}
+    renderAll();
+  }
+  document.getElementById("view-today").addEventListener("click", function () { setView("today"); });
+  document.getElementById("view-after").addEventListener("click", function () { setView("after"); });
+  document.querySelectorAll("[data-filter]").forEach(function (b) {
+    b.addEventListener("click", function () {
+      var k = b.getAttribute("data-filter"); filters[k] = !filters[k];
+      b.setAttribute("aria-pressed", filters[k]); renderFlow();
+    });
+  });
+  document.querySelectorAll(".tab").forEach(function (t) {
+    t.addEventListener("click", function () {
+      document.querySelectorAll(".tab").forEach(function (o) { o.setAttribute("aria-selected", o === t); });
+      document.getElementById("panel-skills").hidden = t.id !== "tab-skills";
+      document.getElementById("panel-log").hidden = t.id !== "tab-log";
+    });
+  });
+  try { var saved = localStorage.getItem("tfm-view"); if (saved === "today" || saved === "after") view = saved; } catch (e) {}
+  setView(view);
+})();
+</script>
+</body>
+</html>

@@ -5,7 +5,7 @@
   },
   "metadata": {
     "description": "Cross-tool (Claude Code + GitHub Copilot) skills for brainstorming, SDLC, eval-driven development, and repo onboarding.",
-    "version": "0.18.49"
+    "version": "0.19.0"
   },
   "plugins": [
     {
@@ -21,20 +21,27 @@
       ],
       "skills": [
         "./skills/brainstorm",
-        "./skills/brainstorm-team",
-        "./skills/code-tour",
-        "./skills/dead-code-review",
-        "./skills/docstring-sync",
-        "./skills/flowsim",
         "./skills/gotcha",
         "./skills/orchestrate-parallel-agents",
-        "./skills/plan-html",
         "./skills/repo-health",
         "./skills/repo-onboarding",
         "./skills/sdlc",
         "./skills/sdlc-status",
         "./skills/session-handoff",
-        "./skills/task",
+        "./skills/task"
+      ]
+    },
+    {
+      "name": "brainstorm-toolkit-extras",
+      "description": "Opt-in extras: skills most sessions never launch, kept out of the default plugin's always-resident description budget. Install alongside or instead of brainstorm-toolkit.",
+      "source": "./extras",
+      "strict": true,
+      "skills": [
+        "./skills/brainstorm-team",
+        "./skills/code-tour",
+        "./skills/dead-code-review",
+        "./skills/docstring-sync",
+        "./skills/plan-html",
         "./skills/test-check"
       ]
     }

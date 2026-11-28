@@ -4,7 +4,7 @@ Loaded by `skills/sdlc/SKILL.md` Stage 7 after the degrade check and stage table
 
 Summarize: branch the changes are sitting on (uncommitted), files changed,
 suggested commit message, eval pass/fail (or "skipped — no test surface"),
-test-check summary, the Stage 5 plan check — requirements verdict plus the flowsim
+test-check summary, the Stage 5 plan check — requirements verdict plus the
 flow trace and whether it was witnessed or advisory (or "skipped — no plan target")
 — and anything left open. **Always print `tasks: N closed, M moved (K matched)`** from
 Stage 6's `handoff.json` `data.tasks` — including `tasks: 0 closed (0 matched)` when

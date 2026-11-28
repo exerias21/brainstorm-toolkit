@@ -37,7 +37,7 @@ order is the difference between "usually closes" and "closes."
    **Range semantics**: process tasks in order; the changes from all tasks
    accumulate in the working tree. You decide how to slice commits (per task,
    or one bundle). Sanity-check (1.5) ran once up front; Stage 5's plan check and
-   flowsim trace ran once at the end over the shared parent plan.
+   flow trace ran once at the end over the shared parent plan.
 
 3. **Close out — via the script, not by hand.** Under `run.json.data.tasks.writer: "orchestrator"` this
    step only **reports**: skip every `TASKS.md` write below and go to **Report-rows mode** at the end of
@@ -190,7 +190,7 @@ order is the difference between "usually closes" and "closes."
 
 4. **Capture at loop-exit + seam** — run the shared protocol in
    `skills/gotcha/SKILL.md`. Auto-draft a gotcha **only** on an objective
-   trigger — a test/eval/flowsim fix-loop that **failed-then-recovered**, or the
+   trigger — a test/eval/flow-trace fix-loop that **failed-then-recovered**, or the
    user voicing surprise — route it through gotcha's dedup, and one-tap confirm.
    **Second trigger — a recurring review catch.** Read this run's
    `run.json.data.review_findings[]` (absent ⇒ skip). For a `fixed` entry whose `category`

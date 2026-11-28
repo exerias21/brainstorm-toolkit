@@ -26,7 +26,7 @@ Detect the argument shape:
 
 2. **Task id** — arg matches `task-NNN` or a bare row number. Read that
    `TASKS.md` row and its linked `plans/tasks/task-N-<slug>.md`. The task
-   file's `parent_plan:` frontmatter (if present) becomes the flowsim / Stage 5
+   file's `parent_plan:` frontmatter (if present) becomes the Stage 5 flow trace /
    plan target. Mark the row `[~]` (not under `writer: "orchestrator"`).
 
 3. **Task range** — arg is `N-M`, `task-N..task-M`, or `tasks N-M`. Resolve

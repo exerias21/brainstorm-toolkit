@@ -17,7 +17,7 @@
 #                                          to the runtime root with absolute paths
 #
 # Usage:
-#   bash scripts/sync-global.sh [--dry-run] [--skills a,b,c] [--no-hooks]
+#   bash scripts/sync-global.sh [--dry-run] [--skills a,b,c] [--no-hooks] [--extras]
 #                               [--prune-relative-hooks] [--repo <dir>]
 #   bash scripts/sync-global.sh --status
 #   bash scripts/sync-global.sh --uninstall [--dry-run]
@@ -26,6 +26,9 @@
 #                            RUN THIS FIRST.
 #   --skills a,b,c           Sync only these skills (default: every skill under skills/).
 #                            They are user-scope-resident in EVERY repo once synced.
+#   --extras                 Also sync extras/skills/* (the opt-in extras set). Without the flag
+#                            only skills/* is synced, and an extras skill an earlier --extras run
+#                            installed is removed and dropped from INSTALL.json.
 #   --no-hooks               Skip the ~/.claude/settings.json hook wiring entirely.
 #   --prune-relative-hooks   Also remove pre-existing toolkit hooks wired by a RELATIVE
 #                            path (the classic breakage: a repo-scoped hook copied into
@@ -57,6 +60,7 @@ PRUNE_RELATIVE=0
 UNINSTALL=0
 STATUS=0
 SKILL_FILTER=""
+WANT_EXTRAS=0
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")/.." && pwd)"
 
 while [[ $# -gt 0 ]]; do
@@ -64,6 +68,7 @@ while [[ $# -gt 0 ]]; do
     --dry-run)              DRY_RUN=1; shift ;;
     --skills)               SKILL_FILTER="${2:-}"; shift 2 ;;
     --no-hooks)             WANT_HOOKS=0; shift ;;
+    --extras)               WANT_EXTRAS=1; shift ;;
     --prune-relative-hooks) PRUNE_RELATIVE=1; shift ;;
     --uninstall)            UNINSTALL=1; shift ;;
     --status)               STATUS=1; shift ;;
@@ -317,7 +322,7 @@ if [[ "$UNINSTALL" -eq 1 ]]; then
   say "brainstorm-toolkit — global UNINSTALL"
   [[ "$DRY_RUN" -eq 1 ]] && say "  MODE:     dry-run (nothing will be written)"
   # Names to remove: what INSTALL.json recorded, plus this checkout's current names.
-  names_s="$( { json_list "$RT/INSTALL.json" skills; for d in "$REPO"/skills/*/; do basename "$d"; done; true; } | sort -u)"
+  names_s="$( { json_list "$RT/INSTALL.json" skills; for d in "$REPO"/skills/*/ "$REPO"/extras/skills/*/; do if [[ -d "$d" ]]; then basename "$d"; fi; done; true; } | sort -u)"
   names_a="$( { json_list "$RT/INSTALL.json" agents; for f in "$REPO"/agents/*.md; do [[ -f "$f" ]] && basename "$f" .md; done; true; } | sort -u)"
   while IFS= read -r s; do
     [[ -n "$s" && -d "$SKILLS_DST/$s" ]] || continue
@@ -352,24 +357,47 @@ say
 plugin_warning
 load_rows
 
+# Extras skills (extras/skills/*) are an opt-in second set: they sync only with --extras.
+EXTRAS_ALL=()
+for d in "$REPO"/extras/skills/*/; do if [[ -d "$d" ]]; then EXTRAS_ALL+=("$(basename "$d")"); fi; done
+skill_src() {  # skill_src <name> -> the directory it syncs from (core first, then extras)
+  if [[ -d "$REPO/skills/$1" ]]; then printf '%s' "$REPO/skills/$1"
+  elif [[ "$WANT_EXTRAS" -eq 1 && -d "$REPO/extras/skills/$1" ]]; then printf '%s' "$REPO/extras/skills/$1"
+  fi
+}
+
 SKILLS=()
 if [[ -n "$SKILL_FILTER" ]]; then
   IFS=',' read -ra SKILLS <<< "$SKILL_FILTER"
   for s in "${SKILLS[@]}"; do
-    [[ -d "$REPO/skills/$s" ]] || { echo "error: no such skill: $s" >&2; exit 1; }
+    [[ -n "$(skill_src "$s")" ]] || { echo "error: no such skill: $s (extras skills need --extras)" >&2; exit 1; }
   done
 else
   for d in "$REPO"/skills/*/; do SKILLS+=("$(basename "$d")"); done
+  if [[ "$WANT_EXTRAS" -eq 1 ]]; then SKILLS+=(${EXTRAS_ALL[@]+"${EXTRAS_ALL[@]}"}); fi
 fi
 
 say "syncing ${#SKILLS[@]} skill(s):"
 act "mkdir -p $SKILLS_DST" || mkdir -p "$SKILLS_DST"
 for s in "${SKILLS[@]}"; do
+  src="$(skill_src "$s")"
   # Replace THIS skill dir only (rm-then-cp = rsync --delete scoped to it); siblings are never touched.
-  act "replace $SKILLS_DST/$s" || { rm -rf "${SKILLS_DST:?}/$s" && mkdir -p "$SKILLS_DST/$s" && cp -R "$REPO/skills/$s/." "$SKILLS_DST/$s/"; }
+  act "replace $SKILLS_DST/$s" || { rm -rf "${SKILLS_DST:?}/$s" && mkdir -p "$SKILLS_DST/$s" && cp -R "$src/." "$SKILLS_DST/$s/"; }
   say "  $s"
 done
 say
+
+# Without --extras, an extras skill an earlier --extras run installed goes away. INSTALL.json is
+# the ownership record, so a user's own skill that merely shares a name is never touched.
+if [[ "$WANT_EXTRAS" -eq 0 ]]; then
+  PRIOR_SKILLS="$(json_list "$RT/INSTALL.json" skills)"
+  for e in ${EXTRAS_ALL[@]+"${EXTRAS_ALL[@]}"}; do
+    if printf '%s\n' "$PRIOR_SKILLS" | grep -qx "$e" && [[ -d "$SKILLS_DST/$e" ]]; then
+      say "  removing extras skill (no --extras): $e"
+      act "rm -rf $SKILLS_DST/$e" || rm -rf "${SKILLS_DST:?}/$e"
+    fi
+  done
+fi
 
 say "syncing agents:"
 act "mkdir -p $AGENTS_DST" || mkdir -p "$AGENTS_DST"
@@ -393,6 +421,10 @@ COMMIT="$(git -C "$REPO" rev-parse HEAD 2>/dev/null || true)"; COMMIT="${COMMIT:
 # Skills/agents records are the UNION with any prior install, so a --skills subset run
 # never shrinks what --uninstall knows it owns.
 REC_SKILLS="$( { json_list "$RT/INSTALL.json" skills; printf '%s\n' "${SKILLS[@]}"; } | sort -u)"
+if [[ "$WANT_EXTRAS" -eq 0 ]]; then
+  # An extras name carried over from an earlier --extras run was removed above; do not record it.
+  for e in ${EXTRAS_ALL[@]+"${EXTRAS_ALL[@]}"}; do REC_SKILLS="$(printf '%s\n' "$REC_SKILLS" | grep -vx "$e" || true)"; done
+fi
 REC_AGENTS="$( { json_list "$RT/INSTALL.json" agents; [[ ${#AGENT_NAMES[@]} -gt 0 ]] && printf '%s\n' "${AGENT_NAMES[@]}"; } | sort -u)"
 REC_HOOKS=""
 if [[ "$WANT_HOOKS" -eq 1 ]]; then

@@ -335,4 +335,3 @@ missing: `summary` and `overlaps[]` are copied from `close-tasks.sh waves` (neve
 ## What does NOT live here
 
 - **Plan files**: stay in `plans/` (or wherever the user passes them); `run.json.plan_file` points to them. In a **skill repo** (`.claude-plugin/marketplace.json` at repo root), `/brainstorm`/`/brainstorm-team` write to `docs/plans/` instead — same detection `/sdlc` itself uses for skill-repo mode.
-- **`/flowsim` JSON**: `plans/flowsim-<slug>.json` is the canonical (and only) location for the standalone `/flowsim` skill's structured output. The pipeline writes **no** flowsim sidecar — the former Stage 5.6 flow trace was merged into Stage 5, and its results live in `validate.json`'s `data.flow[]`.

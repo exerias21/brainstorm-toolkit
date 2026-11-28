@@ -75,7 +75,7 @@ default) per `skills/sdlc/templates/models.md`, printing `model: validate=<tier>
 > mark it met / partially met / missing, with a `file:line` for each judgement. Feature
 > completeness and behavioural correctness — not code style, which the tests and the review
 > stage cover.
-> **(b) Flow (the flowsim trace, inline):** trace each flow the plan claims through the actual
+> **(b) Flow (the flow trace, inline):** trace each flow the plan claims through the actual
 > source, in order, and flag
 > `MISMATCH` (code does something different), `UNCLEAR` (can't follow it), or `MISSING` (the
 > step isn't there). This catches the case where every individual criterion passes but the
@@ -103,7 +103,7 @@ texts that are both present — the plan and the diff — and it is the pipeline
 a plan step that was silently never implemented. A test suite cannot fail for a step nobody
 wrote, especially one whose tests Stage 3 generated from the implementation in this same run.
 
-Axis (b) is the flowsim step; its results live in `validate.json`'s `data.flow[]`.
+Axis (b) is the flow trace; its results live in `validate.json`'s `data.flow[]`.
 
 ### 3. Gate
 

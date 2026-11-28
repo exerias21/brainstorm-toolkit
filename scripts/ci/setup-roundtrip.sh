@@ -2,9 +2,12 @@
 # setup-roundtrip.sh — vendor-agnostic smoke test for setup.sh.
 #
 # Exercises both copy-scripts and no-copy-scripts modes against scratch
-# targets in /tmp, then asserts every skill registered in
-# .claude-plugin/marketplace.json's `brainstorm-toolkit` plugin was actually
-# installed by setup.sh where it should be, and only where it should be.
+# targets in /tmp, plus a --extras target, then asserts every skill registered
+# in .claude-plugin/marketplace.json (the core `brainstorm-toolkit` plugin and
+# the opt-in `brainstorm-toolkit-extras` plugin) was actually installed by
+# setup.sh where it should be, and only where it should be: a default install
+# carries the core skills and no extras skill, and a re-run without --extras
+# removes the extras skills an earlier --extras run installed.
 #
 # Designed to run from any CI vendor (GHA, GitLab, Jenkins, CircleCI, …).
 # Non-zero exit on any failure.
@@ -22,13 +25,14 @@ trap cleanup EXIT
 # Idempotent: nuke any leftover scratch from a prior run with the same PID
 # (vanishingly rare, but cheap insurance).
 rm -rf "$ROOT_TMP"
-mkdir -p "$ROOT_TMP/copy" "$ROOT_TMP/no-copy"
+mkdir -p "$ROOT_TMP/copy" "$ROOT_TMP/no-copy" "$ROOT_TMP/extras"
 
 echo "[setup-roundtrip] plugin root: $PLUGIN_ROOT"
 echo "[setup-roundtrip] scratch:     $ROOT_TMP"
 echo
 
-# 1. Standard install: copy scripts/, both tools.
+# 1. Standard install: copy scripts/, both tools. No --extras: this is the target the
+#    "extras must not leak into a default install" assertion (3e) checks.
 echo "[setup-roundtrip] (1/4) setup.sh --tools both --target $ROOT_TMP/copy"
 bash "$PLUGIN_ROOT/setup.sh" --target "$ROOT_TMP/copy" --tools both >/dev/null
 
@@ -36,12 +40,16 @@ bash "$PLUGIN_ROOT/setup.sh" --target "$ROOT_TMP/copy" --tools both >/dev/null
 echo "[setup-roundtrip] (2/4) setup.sh --tools both --no-copy-scripts --target $ROOT_TMP/no-copy"
 bash "$PLUGIN_ROOT/setup.sh" --target "$ROOT_TMP/no-copy" --tools both --no-copy-scripts >/dev/null
 
+# 2b. --extras install: proves the flag lands extras/skills/* skills, overlays included.
+echo "[setup-roundtrip] (2b) setup.sh --tools all --extras --target $ROOT_TMP/extras"
+bash "$PLUGIN_ROOT/setup.sh" --target "$ROOT_TMP/extras" --tools all --extras >/dev/null
+
 # 3. Marketplace assertion: every entry in the `brainstorm-toolkit` plugin's `skills` list
 #    must have produced a `.claude/skills/<name>/SKILL.md` in the copy target.
 #
-# The plugin is resolved BY NAME below, never by position (`data["plugins"][0]`): a future
-# second plugin in the same marketplace.json would otherwise mean positional indexing
-# silently checks the wrong plugin the moment ordering changes.
+# The plugin is resolved BY NAME below, never by position (`data["plugins"][0]`): the second
+# plugin (`brainstorm-toolkit-extras`) in the same marketplace.json would otherwise mean
+# positional indexing silently checks the wrong plugin the moment ordering changes.
 echo "[setup-roundtrip] (3/4) marketplace assertion"
 
 MARKETPLACE="$PLUGIN_ROOT/.claude-plugin/marketplace.json"
@@ -73,7 +81,26 @@ for plugin in data["plugins"]:
 ' "$MARKETPLACE" "$1"
 }
 
+plugin_source_for() {
+  # plugin_source_for <plugin-name> -- print the plugin's `source` (e.g. "./" or "./extras"),
+  # or nothing if it isn't registered. The extras plugin has its own plugin root, so its
+  # `skills` entries resolve against `./extras`, never the repo root -- don't hardcode the join.
+  "$PY" -c '
+import json, sys, pathlib
+data = json.loads(pathlib.Path(sys.argv[1]).read_text())
+for plugin in data["plugins"]:
+    if plugin.get("name") == sys.argv[2]:
+        print(plugin.get("source", ""))
+        break
+' "$MARKETPLACE" "$1"
+}
+
 SKILL_NAMES="$(skill_names_for_plugin brainstorm-toolkit | tr -d '\r')"
+EXTRAS_SKILL_NAMES="$(skill_names_for_plugin brainstorm-toolkit-extras | tr -d '\r')"
+EXTRAS_SOURCE="$(plugin_source_for brainstorm-toolkit-extras | tr -d '\r')"
+EXTRAS_SOURCE="${EXTRAS_SOURCE:-./extras}"
+EXTRAS_ROOT="$PLUGIN_ROOT/${EXTRAS_SOURCE#./}"
+EXTRAS_ROOT="${EXTRAS_ROOT%/}"
 
 missing=0
 for name in $SKILL_NAMES; do
@@ -114,6 +141,115 @@ if [[ "$unregistered" -gt 0 ]]; then
 fi
 echo "[setup-roundtrip] OK: every skills/*/SKILL.md is registered in marketplace.json."
 
+# 3c. Reverse registration for the extras plugin, resolved against the plugin's own `source`.
+echo "[setup-roundtrip] (3c) reverse marketplace registration assertion (extras)"
+
+extras_unregistered=0
+for skill_dir in "$EXTRAS_ROOT"/skills/*/; do
+  [[ -f "${skill_dir}SKILL.md" ]] || continue
+  dir_name="$(basename "$skill_dir")"
+  if ! printf '%s\n' "$EXTRAS_SKILL_NAMES" | grep -qx "$dir_name"; then
+    echo "[setup-roundtrip] FAIL: extras/skills/$dir_name/SKILL.md exists but is not registered in $MARKETPLACE" >&2
+    extras_unregistered=$((extras_unregistered + 1))
+  fi
+done
+
+if [[ "$extras_unregistered" -gt 0 ]]; then
+  echo "[setup-roundtrip] FAIL: $extras_unregistered extras skill dir(s) not registered in marketplace.json" >&2
+  exit 1
+fi
+echo "[setup-roundtrip] OK: every extras/skills/*/SKILL.md is registered in marketplace.json."
+
+# 3d. Forward: every registered extras skill lands under the --extras target from (2b), in all
+#     three tool trees, and an extras skill that has an overlay installs the overlay.
+echo "[setup-roundtrip] (3d) extras forward install assertion (--extras target)"
+
+extras_missing=0
+for name in $EXTRAS_SKILL_NAMES; do
+  for tree in .claude .github .agents; do
+    installed="$ROOT_TMP/extras/$tree/skills/$name/SKILL.md"
+    if [[ ! -f "$installed" ]]; then
+      echo "[setup-roundtrip] FAIL: extras skill '$name' not installed at $installed (--extras)" >&2
+      extras_missing=$((extras_missing + 1))
+    fi
+  done
+done
+
+if [[ "$extras_missing" -gt 0 ]]; then
+  echo "[setup-roundtrip] FAIL: $extras_missing extras skill install(s) missing from --extras install" >&2
+  exit 1
+fi
+for overlay_dir in "$EXTRAS_ROOT"/copilot/skills/*/; do
+  [[ -f "${overlay_dir}SKILL.md" ]] || continue
+  name="$(basename "$overlay_dir")"
+  # The overlay is the only copy that routes to `copilot` alone, so that line proves which won.
+  if ! grep -q 'brainstorm-toolkit-applies-to: copilot$' "$ROOT_TMP/extras/.github/skills/$name/SKILL.md"; then
+    echo "[setup-roundtrip] FAIL: extras overlay for '$name' did not install into .github/skills" >&2
+    exit 1
+  fi
+done
+echo "[setup-roundtrip] OK: --extras install lands every registered extras skill (overlays included)."
+
+# 3e. Negative: a DEFAULT install (no --extras) lands no extras skill, and exactly the core ones.
+echo "[setup-roundtrip] (3e) default install must not land extras skills"
+
+leaked=0
+for name in $EXTRAS_SKILL_NAMES; do
+  for tree in .claude .github .agents; do
+    leaked_path="$ROOT_TMP/copy/$tree/skills/$name/SKILL.md"
+    if [[ -f "$leaked_path" ]]; then
+      echo "[setup-roundtrip] FAIL: extras skill '$name' installed WITHOUT --extras at $leaked_path" >&2
+      leaked=$((leaked + 1))
+    fi
+  done
+done
+
+if [[ "$leaked" -gt 0 ]]; then
+  echo "[setup-roundtrip] FAIL: $leaked extras skill(s) leaked into a default (no --extras) install" >&2
+  exit 1
+fi
+core_count="$(find "$ROOT_TMP/copy/.claude/skills" -mindepth 1 -maxdepth 1 -type d | wc -l | tr -d ' ')"
+core_expected="$(echo "$SKILL_NAMES" | wc -w | tr -d ' ')"
+if [[ "$core_count" != "$core_expected" ]]; then
+  echo "[setup-roundtrip] FAIL: default install has $core_count skill dir(s), marketplace lists $core_expected" >&2
+  exit 1
+fi
+echo "[setup-roundtrip] OK: default install carries the $core_count core skills and zero extras skills."
+
+# 3f. Re-run without --extras over the --extras target: the extras skills it installed go away,
+#     a skill of the consumer's own (including one that shares an extras name) is left alone,
+#     and the core skills stay.
+echo "[setup-roundtrip] (3f) re-run without --extras removes the extras skills"
+mkdir -p "$ROOT_TMP/extras/.claude/skills/my-own-skill"
+printf -- '---\nname: my-own-skill\ndescription: mine\n---\n' > "$ROOT_TMP/extras/.claude/skills/my-own-skill/SKILL.md"
+own_extras_name="$(printf '%s\n' $EXTRAS_SKILL_NAMES | head -n 1)"
+printf -- '---\nname: %s\ndescription: consumer-owned\n---\n' "$own_extras_name" > "$ROOT_TMP/extras/.claude/skills/$own_extras_name/SKILL.md"
+bash "$PLUGIN_ROOT/setup.sh" --target "$ROOT_TMP/extras" --tools all >/dev/null
+for name in $EXTRAS_SKILL_NAMES; do
+  [[ "$name" == "$own_extras_name" ]] && continue
+  for tree in .claude .github .agents; do
+    if [[ -e "$ROOT_TMP/extras/$tree/skills/$name" ]]; then
+      echo "[setup-roundtrip] FAIL: extras skill '$name' survived a re-run without --extras ($tree)" >&2
+      exit 1
+    fi
+  done
+done
+if [[ ! -f "$ROOT_TMP/extras/.claude/skills/$own_extras_name/SKILL.md" ]]; then
+  echo "[setup-roundtrip] FAIL: a consumer-owned skill named '$own_extras_name' was removed" >&2
+  exit 1
+fi
+if [[ ! -f "$ROOT_TMP/extras/.claude/skills/my-own-skill/SKILL.md" ]]; then
+  echo "[setup-roundtrip] FAIL: an unrelated consumer skill was removed" >&2
+  exit 1
+fi
+for name in $SKILL_NAMES; do
+  if [[ ! -f "$ROOT_TMP/extras/.claude/skills/$name/SKILL.md" ]]; then
+    echo "[setup-roundtrip] FAIL: core skill '$name' lost on the no-extras re-run" >&2
+    exit 1
+  fi
+done
+echo "[setup-roundtrip] OK: a re-run without --extras removed the extras skills and kept core and consumer skills."
+
 # 4. Stop-gate hook timeout assertion: stop-gate.sh runs the project's test.unit
 #    suite inline (up to 300s by its own internal default) before deciding whether
 #    to block. A Stop hook entry with no timeout, or a too-short one, falls back to
@@ -153,6 +289,7 @@ SG="$PLUGIN_ROOT/scripts/sync-global.sh"
 SG_VERSION="$(sed -n 's/^ *"version": *"\([^"]*\)".*/\1/p' "$PLUGIN_ROOT/.claude-plugin/plugin.json" | head -n 1)"
 SG_HOOKS="$(grep -c '"command": "bash' "$PLUGIN_ROOT/hooks/hooks.json")"
 SG_SKILLS="$(for d in "$PLUGIN_ROOT"/skills/*/; do basename "$d"; done)"
+SG_EXTRAS="$(for d in "$PLUGIN_ROOT"/extras/skills/*/; do if [[ -d "$d" ]]; then basename "$d"; fi; done)"
 
 sg_fail() { echo "[setup-roundtrip] FAIL (sync-global/$SG_MODE): $1" >&2; exit 1; }
 sg_count() { grep -c -- "$1" "$2" || true; }
@@ -210,7 +347,19 @@ json.dump(d, open(p, "w"))' "$H/.claude/settings.json"
   printf '%s\n' "$st" | grep -q MISSING && sg_fail "--status reports a missing hook"
   [[ "$(printf '%s\n' "$st" | grep -c '^    present')" == "$SG_HOOKS" ]] || sg_fail "--status present count"
 
+  # --extras adds the extras skills; a later run without it drops them again, from the skills
+  # dir and from INSTALL.json, while the core skills stay.
+  sg --extras >/dev/null
+  for s in $SG_EXTRAS; do [[ -f "$H/.claude/skills/$s/SKILL.md" ]] || sg_fail "extras skill $s not installed with --extras"; done
+  for s in $SG_EXTRAS; do grep -q "\"$s\"" "$RT/INSTALL.json" || sg_fail "extras skill $s not recorded in INSTALL.json"; done
+  sg >/dev/null
+  for s in $SG_EXTRAS; do [[ ! -e "$H/.claude/skills/$s" ]] || sg_fail "extras skill $s survived a run without --extras"; done
+  for s in $SG_EXTRAS; do if grep -q "\"$s\"" "$RT/INSTALL.json"; then sg_fail "extras skill $s still in INSTALL.json"; fi; done
+  for s in $SG_SKILLS; do [[ -f "$H/.claude/skills/$s/SKILL.md" ]] || sg_fail "core skill $s lost on the no-extras run"; done
+  sg --extras >/dev/null
+
   sg --uninstall >/dev/null
+  for s in $SG_EXTRAS; do [[ ! -e "$H/.claude/skills/$s" ]] || sg_fail "extras skill $s survived uninstall"; done
   for s in $SG_SKILLS; do [[ ! -e "$H/.claude/skills/$s" ]] || sg_fail "skill $s survived uninstall"; done
   [[ ! -e "$H/.claude/agents/test-runner.md" && ! -e "$RT" ]] || sg_fail "agents/runtime survived uninstall"
   grep -q 'brainstorm-toolkit' "$H/.claude/settings.json" && sg_fail "toolkit hooks survived uninstall"

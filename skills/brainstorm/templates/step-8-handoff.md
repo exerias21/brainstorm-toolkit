@@ -31,7 +31,7 @@ no intent to ship.
 
 Continue:
 
-1. **Show what's being built** (optional, cheap) — offer
+1. **Show what's being built** (optional, cheap; only when `/plan-html` is installed) — offer
    `/plan-html plans/brainstorm-<topic-slug>.md` (or `/plan-html docs/plans/<topic-slug>.md`
    in a skill repo) to render the plan as a single-file HTML view the user or a stakeholder
    can scroll, for a shape-of-the-work read before delivery starts.

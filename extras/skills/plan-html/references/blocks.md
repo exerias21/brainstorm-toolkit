@@ -1,6 +1,6 @@
 # Generated blocks — TOC, roadmap, and inline SVG
 
-Loaded by `skills/plan-html/SKILL.md` at Stage 2. These are the three generated regions of the
+Loaded by the skill's `SKILL.md` at Stage 2. These are the three generated regions of the
 page and the exact markup each produces. The skill body carries the pipeline; this file carries
 the skeletons, so the markup lives in one place and the skill stays readable.
 

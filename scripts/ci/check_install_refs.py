@@ -14,14 +14,18 @@ It also covers a second, later-discovered gap in the same family: a skill citing
 plugin repo; `setup.sh` never installs a bare `skills/` directory into a consumer (it installs
 to `.claude/skills/`, `.github/skills/`, `.agents/skills/`), so the citation is dead on arrival
 for every consumer and every tool. The fix for a skill's own citations is a skill-relative or
-sibling-relative path (see `skills/plan-html/SKILL.md`'s `` `templates/plan.html.template`
-(sibling of this SKILL.md)`` convention, and `skills/docstring-sync/SKILL.md`'s `<skill-dir>/...`
+sibling-relative path (see `extras/skills/plan-html/SKILL.md`'s `` `templates/plan.html.template`
+(sibling of this SKILL.md)`` convention, and `extras/skills/docstring-sync/SKILL.md`'s `<skill-dir>/...`
 placeholder for paths a Bash command needs resolved literally) — this script's job is only to
 catch a regression, not to pick the fix.
 
 Usage:
   bash setup.sh --target /tmp/probe --tools copilot
   python scripts/ci/check_install_refs.py /tmp/probe
+
+Run it on a DEFAULT install and again on a `--extras` install. The default run is what proves no
+core skill cites a file inside an extras skill: that file is not installed there, so the citation
+dangles. The `--extras` run covers the extras skills' own citations.
 
 Exit 0 if every citation resolves; 1 otherwise. Stdlib only.
 """
@@ -56,7 +60,7 @@ from pathlib import Path
 # let `resolve()` silently re-derive the base from the skill dir instead, so a citation
 # setup.sh rewrote to a now-nonexistent root-prefixed path could still resolve against the
 # skill-local templates/ dir it used to (correctly) point at -- the exact shape of the
-# `skills/plan-html/SKILL.md` `plan.html.template` mangle this script exists to catch.
+# `extras/skills/plan-html/SKILL.md` `plan.html.template` mangle this script exists to catch.
 REF_RE = re.compile(
     r"`((?:\.(?:claude|github|agents)/)?)("
     r"(?:skills/[A-Za-z0-9._-]+/)?templates/[A-Za-z0-9_./-]+"

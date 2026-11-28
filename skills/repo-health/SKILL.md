@@ -19,7 +19,7 @@ metadata:
 Composes existing checks into one weekly-sweep workflow. Read-only: produces
 a scored report and drops a `.claude/.next-action` with the highest-impact
 next command. Never modifies code, never opens a PR. For a deep dead-code investigation use
-`/dead-code-review`; for PR-scoped review use `/sdlc`'s Stage 5.
+`/dead-code-review` (extras); for PR-scoped review use `/sdlc`'s Stage 5.
 
 ## Arguments
 

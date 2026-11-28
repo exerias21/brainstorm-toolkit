@@ -162,6 +162,6 @@ when ready.
   gets its `.html` sibling with no note. If the user passes `docs/CONVENTIONS.md`
   (a non-plan doc), the output goes to `docs/CONVENTIONS.html`. Mention this in
   the final report so they aren't surprised.
-- **The template lives at `skills/plan-html/templates/plan.html.template`.**
+- **The template lives at `templates/plan.html.template` (sibling of this SKILL.md).**
   If a future change forks the template, update the cross-references
   in this SKILL.md too — no template duplication.

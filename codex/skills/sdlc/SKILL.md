@@ -3,7 +3,7 @@ name: sdlc
 description: >
   Run the full SDLC pipeline on a plan file, task id, task range (e.g. "1-5"),
   or an ad-hoc description: sanity-check -> implement -> evals -> fix ->
-  validate -> flowsim, then hand off the validated changes for you to commit.
+  validate -> flow trace, then hand off the validated changes for you to commit.
   No commit, no branch, no push, no PR. Codex overlay of the canonical skill --
   every stage runs inline (sequential, no parallel sub-agents).
 metadata:
@@ -44,7 +44,7 @@ and a `handoff.json` sidecar at Stage 6.
 - You are on the branch the changes should land on. This skill never switches
   branches and never commits.
 - `.claude/project.json` optional. The eval stage and Stage 5's plan check +
-  flowsim flow trace skip silently when their config or a plan target is absent.
+  flow trace skip silently when their config or a plan target is absent.
 
 ## Output verbosity (default: quiet)
 
@@ -302,7 +302,7 @@ The action-items reassess step, when it fires, also runs inline — no sub-agent
 
 Summarize: branch the changes sit on (uncommitted), files changed, suggested
 commit message, eval pass/fail, test-check summary, the Stage 5 plan check —
-requirements verdict plus the flowsim flow trace and whether it was witnessed or
+requirements verdict plus the flow trace and whether it was witnessed or
 advisory (or "skipped — no plan target") — and anything left open. **Always print
 `tasks: N closed, M moved (K matched)`** from Stage 6's `handoff.json` `data.tasks`,
 including `tasks: 0 closed (0 matched)` when nothing matched — that line is what turns a

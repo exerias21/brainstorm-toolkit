@@ -93,7 +93,7 @@ drafts the fix for a code defect, and hands back the `--resume` re-entry. Or tri
   command/env/dep the runner needs).
 - **Recommended next command** (matches the class — `--resume` reuses the green stages, so
   prefer it over a fresh re-run):
-  - flaky → re-run just the gate to confirm: `/test-check`; if green, `/sdlc {plan_file} --resume`.
+  - flaky → re-run just the gate to confirm: the configured `test.unit` (or `/test-check` if installed); if green, `/sdlc {plan_file} --resume`.
   - code-defect → `/task fix: {one-line failure}` (bounded TDD), then `/sdlc {plan_file} --resume` (code changed, plan didn't).
   - plan-wrong → `/brainstorm` the failing step to revise `{plan_file}`, then re-run `/sdlc {plan_file}` **fresh** (NOT `--resume` — editing the plan changes its hash, which resume rejects by design).
   - config-missing → set the missing command/env in `.claude/project.json`, then `/sdlc {plan_file} --resume`.

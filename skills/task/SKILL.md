@@ -98,8 +98,8 @@ Don't manufacture a hollow test, and don't punt the task to another skill.
    weakening it. Rule: never write plan or task references (plans/ paths, task IDs, brainstorm names) into code — this covers comments, docstrings, string literals and data (e.g.
    `TASKS.md:N`, `task-N`, `plans/<file>.md`, phase/step numbers, a plan slug). Write the
    reason itself: the plan is deleted once delivered and TASKS.md rows move, so it rots.
-4. **Run the wider test suite** if one is configured (`/test-check` or the project's root test
-   command).
+4. **Run the wider test suite** if one is configured (the configured `test.unit`, or `/test-check`
+   if installed).
 
 ### 5. Close out
 

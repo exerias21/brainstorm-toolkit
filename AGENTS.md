@@ -14,6 +14,9 @@ skills/<name>/SKILL.md     # Canonical skills (source of truth, Claude-first)
 skills/<name>/references/  # Runtime reference a skill LOADS — shipped into consumers by setup.sh
 copilot/skills/<name>/     # Copilot overrides (only skills that differ from canonical)
 codex/skills/<name>/       # Codex overrides (sequential; falls through to copilot/ then canonical)
+extras/.claude-plugin/     # Extras plugin's own manifest (a separate plugin root, so it inherits no agents/ or hooks/)
+extras/skills/<name>/      # Opt-in skills (brainstorm-toolkit-extras plugin); a default install skips them, `setup.sh --extras` adds them
+extras/{copilot,codex}/skills/<name>/  # Overlays of an extras skill; they install only with --extras
 agents/                    # Claude-only sub-agent definitions
 scripts/                   # Shared helpers (eval-runner.py, check_docker_logs.py)
 templates/                 # AGENTS.md / TASKS.md / project.json templates for consumer repos
@@ -126,8 +129,10 @@ repetition itself is required, not redundant.
    whole discovery listing at **8,000 characters** (or 2% of context) and
    silently shortens descriptions from the end — dropping skills entirely when
    over. Claude Code truncates each description at 1,536 chars and caps the
-   listing at ~1% of context. `setup.sh` installs every skill under `skills/`, so this
-   repo's descriptions are measured against those ceilings **as a set**.
+   listing at ~1% of context. `setup.sh` installs every skill under `skills/` (and, with `--extras`, `extras/skills/`), so
+   each set's descriptions are measured against those ceilings **as a set**: the 7,500 total
+   applies to the core set and to the extras set separately, because a default install loads
+   only the first.
 
    - Target **≤550 characters** per description; 600 is the ceiling.
    - Keep the whole set under **7,500 characters** (measured, not estimated —
@@ -140,7 +145,8 @@ repetition itself is required, not redundant.
      what it does + one clear when.
    - **Enforced, not just documented:** `scripts/ci/check_contracts.py`'s
      `description-budget` check measures every `skills/*/SKILL.md` description
-     with a real frontmatter parse. Set total ≤7,500 chars and per-skill ≤600
+     (and, as its own separate set, every `extras/skills/*/SKILL.md`) with a real
+     frontmatter parse. Set total ≤7,500 chars and per-skill ≤600
      chars are hard failures; per-skill >550 is a printed warning that does not
      fail the check.
 5. **No inline templates or long checklists.** Reference `templates/*.template` files instead.
@@ -322,7 +328,12 @@ generic: project rules (databases, ports, protected paths) belong in each consum
 ## When adding a new skill
 
 - Copy the shape of a similar existing skill; don't invent new conventions.
-- Add the skill's directory path to `.claude-plugin/marketplace.json` under `plugins[0].skills`.
+- Core or extras? A skill most sessions would launch goes in `skills/`; one that is niche or rarely
+  launched goes in `extras/skills/`, so its description does not load into every session. Core skills
+  register under the `brainstorm-toolkit` plugin's `skills` in `.claude-plugin/marketplace.json`,
+  extras under `brainstorm-toolkit-extras`. Keep `extras/.claude-plugin/plugin.json`'s version equal
+  to the root `plugin.json`'s (the `extras-version-sync` check).
+- Add the skill's directory path to `.claude-plugin/marketplace.json` under that plugin's `skills`.
 - Set `metadata.brainstorm-toolkit-applies-to` honestly.
 - Update the skills table in `README.md`.
 
@@ -404,7 +415,7 @@ pytest evals, and `scripts/ci/skill-eval.py`'s headless outcome evals on a fixtu
    frontmatter `description` stays inside its budget (`description-budget`: 600-char
    per-skill / 7,500-char set-total fail, 550-char per-skill warn); and
    `.claude-plugin/plugin.json`'s `version` moved when
-   shipped content did — an unmoved version leaves every consumer on a stale cached plugin,
+   shipped content did, and `extras/.claude-plugin/plugin.json`'s version equals it — an unmoved version leaves every consumer on a stale cached plugin,
    silently. `--self-test` exercises each one against a synthetic tree.
 3. Running `bash scripts/ci/test-hooks.sh` — the regression harness for the **deterministic
    controls** that back policy instead of prose — the two wired hooks

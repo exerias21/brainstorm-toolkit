@@ -31,18 +31,17 @@ starts.
 |---|---|---|---|---|
 | `/sdlc-status` | host model | none (reads `TASKS.md`) | <1k | ~$0.00 |
 | `/gotcha` | host model | none (read/append `GOTCHAS.md`) | <1k | ~$0.00 |
-| `/test-check` | host model | none (runs tests + log audit) | 1k–3k | ~$0.01 |
-| `/plan-html` | host model | none (markdown read → HTML write) | 3k–10k | ~$0.01–$0.05 |
+| `/test-check` (extras) | host model | none (runs tests + log audit) | 1k–3k | ~$0.01 |
+| `/plan-html` (extras) | host model | none (markdown read → HTML write) | 3k–10k | ~$0.01–$0.05 |
 | `/task` | host model | none (inline TDD) | 5k–15k | $0.02–$0.10 |
 | `/repo-health` | host model | 2 × Haiku (dead-code + gotchas-currency); 3 procedural checks | 5k–20k | $0.02–$0.10 |
-| `/flowsim` | host model | none (plan-vs-code grep) | 10k–40k | $0.05–$0.40 |
-| `/test-check --loop` | host model | 1 × Sonnet per fix iteration | 10k–30k / iter | $0.05–$0.30 / iter |
+| `/test-check --loop` (extras) | host model | 1 × Sonnet per fix iteration | 10k–30k / iter | $0.05–$0.30 / iter |
 | `/repo-onboarding` | host model (Opus recommended) | 0–1 × Sonnet (pattern detection) | 20k–60k | $0.10–$0.35 |
-| `/brainstorm-team` | host (Opus) | 6 × Sonnet teammates (4 parallel, 2 sequential) | 60k–150k | $0.20–$0.70 |
+| `/brainstorm-team` (extras) | host (Opus) | 6 × Sonnet teammates (4 parallel, 2 sequential) | 60k–150k | $0.20–$0.70 |
 | `/brainstorm` | host (Opus) | 4 × Sonnet wildcard lenses (parallel); `--vet` adds a review pass | 20k–60k | $0.04–$0.20 |
-| `/code-tour` | host model | none (AST script + docstring authoring) | 20k–60k | $0.10–$0.60 |
-| `/docstring-sync` | host model | 0 (scan/`--report`/`--pointers-only`) or 1 × Sonnet per candidate file (triage) + 1 × Sonnet per ~8 files (rewrite); `models.docstring_sync: "opus"` opt-up | 10k–1.8M | $0.05–$8.00 |
-| `/dead-code-review` | host (Opus) | up to 5 lenses (2 × Haiku, 2 × Sonnet, 1 × Opus-tier), only those the repo has | 60k–180k | $0.20–$0.75 |
+| `/code-tour` (extras) | host model | none (AST script + docstring authoring) | 20k–60k | $0.10–$0.60 |
+| `/docstring-sync` (extras) | host model | 0 (scan/`--report`/`--pointers-only`) or 1 × Sonnet per candidate file (triage) + 1 × Sonnet per ~8 files (rewrite); `models.docstring_sync: "opus"` opt-up | 10k–1.8M | $0.05–$8.00 |
+| `/dead-code-review` (extras) | host (Opus) | up to 5 lenses (2 × Haiku, 2 × Sonnet, 1 × Opus-tier), only those the repo has | 60k–180k | $0.20–$0.75 |
 | `/sdlc` | host (Opus) | 1 × Haiku + 2 × Sonnet (sanity: `paths` haiku, `completeness`/`gotchas` sonnet by default) + 1 × Sonnet (implement) + 1 × Haiku (test-runner) + 1 × Sonnet (plan check); review stage opt-in | 90k–280k | $0.90–$3.00 |
 
 **Why the `/sdlc` row's low end moved ($0.85 → $0.90).** Stage 1.5's sanity fan-out now

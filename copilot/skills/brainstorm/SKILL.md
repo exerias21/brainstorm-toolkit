@@ -15,7 +15,7 @@ metadata:
 An interactive ideation skill that walks through a structured brainstorming process *with* the
 user. This is conversational — think out loud, ask questions, and iterate on ideas together with
 the user before producing an implementation plan. For heavy autonomous product research, use
-`/brainstorm-team` instead.
+`/brainstorm-team` (extras) instead.
 
 ## How It Works
 
@@ -186,7 +186,7 @@ consumer project's working directory) — NOT under `.claude/`. Use the file-wri
 mechanism the agent has available. The on-disk path `<repo-root>/plans/<slug>.md`
 (or `<repo-root>/docs/plans/<slug>.md` in a skill repo)
 is the source of truth — it is the only location the downstream skills (`/sdlc`,
-`/flowsim`, `/repo-health`) read. Create the parent directory first if it
+`/repo-health`) read. Create the parent directory first if it
 doesn't exist.
 
 Do this **before** Step 7 (validation) — the validation checklist references
@@ -243,7 +243,7 @@ whichever pipeline flow has been used this session; default to `/sdlc`
 (full pipeline, hands you the validated changes to commit — no git writes, so
 it can't surprise you with a PR).
 
-1. **Show what's being built** (optional) — `/plan-html plans/brainstorm-[topic-slug].md`
+1. **Show what's being built** (optional, only when `/plan-html` is installed) — `/plan-html plans/brainstorm-[topic-slug].md`
    (or `/plan-html docs/plans/<topic-slug>.md` in a skill repo) renders the plan as a
    single-file HTML view for a shape-of-the-work read.
 2. **Continue into delivery** — `/sdlc <plan>`. It runs the full pipeline and

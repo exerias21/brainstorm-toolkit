@@ -1,6 +1,7 @@
 {
   "name": "docstring-sync-legacy",
   "fixture": "legacy-docstrings",
+  "extras": true,
   "prompt": "/docstring-sync",
   "max_budget_usd": 3.0,
   "assertions": [

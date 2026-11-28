@@ -40,7 +40,7 @@ and go to Stage 6.
 
 **Scope is exactly `implement.json` `data.files_changed[].path`** (fall back to
 `changed-files-gate.md`'s `git diff` fallback only if that sidecar is absent; it subtracts `data.dirty_at_start`) — **never** a
-repo-wide sweep. That is what `/dead-code-review` and `/repo-health` are for. Neither lens below
+repo-wide sweep. That is what `/dead-code-review` (extras) and `/repo-health` are for. Neither lens below
 may return, and the apply step must never act on, a finding whose `file` is outside this set.
 
 ## Lenses and cost knobs
@@ -63,7 +63,7 @@ the whole repo — and returns findings as `{lens, file, line, issue, minimal_fi
 | Lens | Looks for | Never proposes |
 |---|---|---|
 | `over-engineering` | Speculative generality with one caller, an abstraction built for a second case that never arrived, a config key nothing reads, a wrapper that only forwards, error handling for a condition the type system already excludes, a parallel pattern where the repo already had one. | A rewrite. If the fix is bigger than a deletion plus its call-site updates, report it and leave it. |
-| `docstring-currency` | Only on functions/classes **this run's diff actually changed**: `STALE` (says something no longer true — highest value, since a wrong docstring is worse than none), `THIN` (omits a new parameter, raise, or return shape), `MISSING` (public surface, no docstring). Follows the repo's existing docstring style — never imports one; `/code-tour` (`skills/code-tour/SKILL.md`) owns the why-focused house style, cited here rather than restated. | Touching a docstring on a function this run did not change. |
+| `docstring-currency` | Only on functions/classes **this run's diff actually changed**: `STALE` (says something no longer true — highest value, since a wrong docstring is worse than none), `THIN` (omits a new parameter, raise, or return shape), `MISSING` (public surface, no docstring). Follows the repo's existing docstring style — never imports one; `/code-tour` (extras, when installed) owns the why-focused house style, named here rather than restated. | Touching a docstring on a function this run did not change. |
 
 ## Apply
 

@@ -91,6 +91,13 @@ def resolve_skills_root(repo_root: Path) -> Path | None:
     return None
 
 
+def resolve_extras_skills_root(repo_root: Path) -> Path | None:
+    """extras/skills/ -- a sibling canonical tree (the brainstorm-toolkit-extras plugin), not an
+    overlay of skills/. None when the directory does not exist."""
+    candidate = repo_root / "extras" / "skills"
+    return candidate if candidate.exists() else None
+
+
 def resolve_copilot_overrides_root(repo_root: Path) -> Path | None:
     candidate = repo_root / "copilot" / "skills"
     return candidate if candidate.exists() else None
@@ -138,8 +145,14 @@ def find_cross_template_refs(body: str) -> list[tuple[str, str]]:
 
 
 def cross_template_ref_resolves(skill: str, ref: str, repo_root: Path) -> bool:
-    """A cross-skill citation resolves against the OWNING skill's templates dir."""
-    return (repo_root / "skills" / skill / "templates" / ref).exists()
+    """A cross-skill citation resolves against the OWNING skill's templates dir.
+
+    The citation form is always `skills/<owner>/...` (what a consumer's install resolves);
+    an extras skill lives under extras/skills/, so both trees are tried."""
+    return any(
+        (repo_root / base / skill / "templates" / ref).exists()
+        for base in ("skills", "extras/skills")
+    )
 
 
 def template_ref_resolves(ref: str, skill_dir: Path, repo_root: Path) -> bool:
@@ -633,8 +646,63 @@ def main() -> int:
         )
         count += 1
 
-    # C: fan-out skills must point at the shared model-cap contract (soft warning).
+    # extras/skills/ is a second canonical tree with its own overlays under extras/copilot/skills
+    # and extras/codex/skills. It is validated the same way as the core tree, never pooled into it.
+    extras_skills_root = resolve_extras_skills_root(repo_root)
+    extras_copilot_root = repo_root / "extras" / "copilot" / "skills"
+    extras_codex_root = repo_root / "extras" / "codex" / "skills"
+    if extras_skills_root is not None:
+        extras_overlay_names = {
+            path.name
+            for path in extras_copilot_root.iterdir()
+            if path.is_dir() and (path / "SKILL.md").exists()
+        } if extras_copilot_root.exists() else set()
+        for skill_dir in sorted(p for p in extras_skills_root.iterdir() if p.is_dir()):
+            if not (skill_dir / "SKILL.md").exists():
+                all_problems.append(f"{skill_dir}: missing SKILL.md")
+                continue
+            all_problems.extend(
+                validate_skill(
+                    skill_dir,
+                    has_copilot_override=skill_dir.name in extras_overlay_names,
+                    repo_root=repo_root,
+                )
+            )
+            count += 1
+        for overlay_root, label in ((extras_copilot_root, "Copilot"), (extras_codex_root, "Codex")):
+            if not overlay_root.exists():
+                continue
+            all_warnings.extend(
+                cross_template_pointer_warnings(extras_skills_root, overlay_root, label)
+            )
+            for override_dir in sorted(p for p in overlay_root.iterdir() if p.is_dir()):
+                canonical = extras_skills_root / override_dir.name
+                if not (override_dir / "SKILL.md").exists():
+                    all_problems.append(f"{override_dir}: missing SKILL.md ({label} override)")
+                    continue
+                if not canonical.exists():
+                    all_problems.append(
+                        f"{override_dir}: {label} override has no matching canonical skill in "
+                        f"{extras_skills_root}"
+                    )
+                all_problems.extend(
+                    validate_skill(
+                        override_dir,
+                        is_copilot_override=(label == "Copilot"),
+                        repo_root=repo_root,
+                    )
+                )
+                count += 1
+                if canonical.exists():
+                    all_warnings.extend(
+                        overlay_parity_warnings(canonical, override_dir, repo_root)
+                    )
+
+    # C: fan-out skills must point at the shared model-cap contract (soft warning). Three of
+    # the fan-out skills live under extras/skills/, so both canonical trees are looked at.
     all_warnings.extend(model_cap_pointer_warnings(skills_root))
+    if extras_skills_root is not None:
+        all_warnings.extend(model_cap_pointer_warnings(extras_skills_root))
     # D: review-fix skills must point at the shared reviewer-model contract (soft warning).
     all_warnings.extend(review_model_pointer_warnings(skills_root))
     # H: cross-skill template pointers dropped by an overlay (soft warning).

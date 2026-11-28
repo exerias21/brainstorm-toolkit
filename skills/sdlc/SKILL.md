@@ -3,7 +3,7 @@ name: sdlc
 description: >
   Run the full SDLC pipeline on a plan file, task id, task range (e.g. "1-5"), or
   an ad-hoc description: sanity-check → implement → evals → fix → validate →
-  flowsim, then hand off the validated changes in your working tree for you to
+  flow trace, then hand off the validated changes in your working tree for you to
   commit. Never commits, branches, pushes, or opens a PR — no git writes at all.
   Use when you want full SDLC discipline on work you will review and commit
   yourself, e.g. onto an open PR's branch.
@@ -39,7 +39,7 @@ metadata:
 | Skill | Input | Pipeline | Terminal action |
 |---|---|---|---|
 | `/task <description>` | ad-hoc ask | TDD red→green only | commit only if you ask |
-| `/sdlc <plan \| task-id \| range \| desc>` | plan, task(s), or ask | **full** (sanity→implement→evals→validate→flowsim) | **validated changes left in your working tree — you commit** |
+| `/sdlc <plan \| task-id \| range \| desc>` | plan, task(s), or ask | **full** (sanity→implement→evals→validate→flow trace) | **validated changes left in your working tree — you commit** |
 
 For a single small fix with no plan behind it, prefer `/task`: the full pipeline costs more than it buys there.
 
@@ -51,7 +51,7 @@ each stage below names the one it loads.
 - You are on the branch the changes should land on (typically an open PR's
   branch). `/sdlc` never switches branches and never commits.
 - `.claude/project.json` optional; every key optional. The eval stage and Stage 5's
-  plan check + flowsim flow trace skip silently when their config or a plan target
+  plan check + flow trace skip silently when their config or a plan target
   is absent.
   **But** if `project.json` is absent while `project.json.example` is present,
   warn once at Stage 0 — every gated setting (`models.cap`, `pipeline.*`, test

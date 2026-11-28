@@ -56,11 +56,12 @@ This is RFC 1123 — the same rule Kubernetes enforces on every Pod, Service, an
 Form: lowercase-kebab matching the skill's directory and frontmatter `name`.
 
 ```
-skills/<name>/SKILL.md   # name in frontmatter == directory name == slash-command
+skills/<name>/SKILL.md          # name in frontmatter == directory name == slash-command
+extras/skills/<name>/SKILL.md   # the same rule for an opt-in extras skill
 ```
 
 Examples (all current skills already comply):
-- `brainstorm`, `sdlc`, `task`, `gotcha`, `flowsim` — single-token
+- `brainstorm`, `sdlc`, `task`, `gotcha` — single-token
 - `repo-onboarding`, `test-check`, `dead-code-review`, `brainstorm-team`, `repo-health`, `code-tour`, `plan-html`, `sdlc-status` — multi-token kebab
 
 Never-built roadmap names, kept for reference only: `pbi`, `brd-ingest`, `pbi-decompose`, `approve`, `deploy`, `monitor`, `rollback`, `coverage`. All would comply.
@@ -81,7 +82,7 @@ converge           # Stage 2c (only when decomposed)
 generate-evals     # Stage 3
 validate           # Stage 5 (test suite)
 plan-validate      # Stage 5.5 (api/ui/data validators)
-flowsim            # Stage 5.6
+flowsim            # Stage 5.6 (retired: the skill is deleted; the flow trace is Stage 5 axis (b), recorded in validate.json data.flow[])
 review             # Stage 5.7 (adversarial N-lens review; skipped when the reviewer-model axis resolves off)
 review-fix         # Stage 5.8 (fix loop over confirmed findings; single cumulative sidecar, see state-schema.md)
 cleanup            # Stage 5.9 (opt-in quality-only lens pass; see stage-5.9-cleanup.md)
@@ -253,6 +254,10 @@ wholesale, so a *tool-specific* runtime reference must live in that overlay's ow
 **Skill names**: NO aliases — one name per skill, no back-compat shims. All current names comply with RFC 1123 (the audit found zero non-compliant skills). The earlier flagged `/gotcha vs GOTCHAS.md` was a false alarm — the skill operates on the file; they correctly follow different conventions.
 
 **Model flags removed**: `--model` / `--review-model` removed; every tier is a project.json key (`models.<role>`, `models.code_review`; review is switched on by `pipeline.review_fix.enabled`). No aliases, no shim — a leftover flag is ignored. Contract: `skills/sdlc/templates/models.md`; the old-to-new key map is in `docs/MODEL-AXES.md`. (`scripts/loop-runner.sh --model M` is an unrelated engine-CLI flag and is untouched.)
+
+**Skill deletion**: `/flowsim` deleted; its trace is Stage 5 axis (b) of `plan-conformance-validator`, so the idea runs on every `/sdlc` validate and no standalone entry point remains. Prose that called that axis "flowsim" now says "flow trace"; the retired stage name above is kept only so old run envelopes still read.
+
+**Skill moves**: `brainstorm-team`, `code-tour`, `docstring-sync`, `test-check`, `dead-code-review` and `plan-html` moved from `skills/` to `extras/skills/` (the `brainstorm-toolkit-extras` plugin, `setup.sh --extras`). Names are unchanged, so no alias is needed; a default install no longer carries them.
 
 Renames are **rare but not forbidden** — `/sdlc-lite` → `/sdlc` (after the two pipeline skills merged) and `/status` → `/sdlc-status` (a collision with a pre-existing user skill) both happened. When one is unavoidable:
 

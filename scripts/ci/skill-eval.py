@@ -819,7 +819,9 @@ def git_init_and_commit(target: Path, fixture_dir: Path | None = None) -> str | 
     return git_rev_parse_head(target)
 
 
-def install_toolkit(target: Path) -> tuple[bool, str]:
+def install_toolkit(target: Path, extras: bool = False) -> tuple[bool, str]:
+    # `extras` adds setup.sh --extras: a case that launches an opt-in skill needs it
+    # installed, and a default install does not carry it.
     # Pass POSIX-form paths: these are bash *arguments*, and on Windows a
     # native path (H:\a\b) reaches bash with its backslashes eaten as escapes
     # ("H:ab"). `cwd=` below is handled by Python itself and stays native.
@@ -832,6 +834,7 @@ def install_toolkit(target: Path) -> tuple[bool, str]:
             "--tools",
             "claude",
             "--no-hooks",
+            *(["--extras"] if extras else []),
         ],
         cwd=REPO_ROOT,
         timeout=60,
@@ -1003,7 +1006,7 @@ def run_case(name: str, args: argparse.Namespace, results_root: Path) -> dict:
         # test produced -- committing first would leave every installed path
         # untracked and make `tree_unchanged` fail on setup.sh's output rather
         # than on anything the skill did.
-        setup_ok, setup_log = install_toolkit(tmp)
+        setup_ok, setup_log = install_toolkit(tmp, extras=bool(case.get("extras", False)))
         if not setup_ok:
             findings.append(f"setup.sh failed:\n{setup_log[-800:]}")
 
