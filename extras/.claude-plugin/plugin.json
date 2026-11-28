@@ -1,6 +1,6 @@
 {
   "name": "brainstorm-toolkit-extras",
-  "version": "0.20.1",
+  "version": "0.20.2",
   "description": "Opt-in extras: skills most sessions never launch, kept out of the default plugin's always-resident description budget. Install alongside or instead of brainstorm-toolkit.",
   "author": {
     "name": "exerias21"

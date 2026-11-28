@@ -42,6 +42,16 @@ lacks:
 
 Anything you cannot measure, mark **unverified** rather than dropping or asserting it.
 
+## 1b. Reconcile with TASKS.md
+
+Before writing the note, list every in-flight item and every queued next step, and check each
+against `TASKS.md`. For one with no matching open row, append it with
+`bash scripts/close-tasks.sh add --file TASKS.md --text "<item>" --unless "<needle>"`
+(`--state active` for in-flight, the default open for queued). Never tick, close or rewrite an
+existing row; a note that holds the only record of a step dies with the session. Skip when
+`TASKS.md` or the script is absent. The note then cites each step by its row instead of restating
+it, and reports `rows added: N`.
+
 ## 2. Add what the snapshot cannot know
 
 `HANDOFF.md` is regenerated, so never write into it. Put session knowledge in
