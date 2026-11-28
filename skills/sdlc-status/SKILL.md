@@ -50,6 +50,12 @@ metadata:
    `paused` run waits on a person by design, so it gets neither. `STALLED?` is separate from the
    24-hour staleness note; both can show. Same guards as the scan, nothing polls.
 
+**Runners line.** Read `<state>/runners/*/status.json`, where `<state>` is `$PARALLEL_STATE_DIR`
+when set, else `.claude/parallel` in the main worktree (what `scripts/runner.sh` uses). Each file
+holds `name`, `task`, `calls`, `cost_usd`, `pending_handoff`; it carries no running/stopped flag, so
+print `quiet <M>m` from the file's mtime and, when `pending_handoff` is set, `rotating`. This is how
+lane work shows up with no TASKS.md row. Read-only; skip silently when the folder is absent.
+
 **`--reconcile` — backlog drift.** `TASKS.md` and the run envelopes can disagree, and
 nothing surfaced it before. Run `bash scripts/close-tasks.sh reconcile --file TASKS.md`
 (add `--apply` only after a single confirmation; without it the command writes nothing).
@@ -82,6 +88,7 @@ feature is off or `scripts/close-tasks.sh` is absent (`--no-copy-scripts` instal
    Median cycle (last 10): <D> days  (omit if all unknown)
    Blocked reasons: <reason1> ×N · <reason2> ×M  (omit if no blocked rows)
    Pipeline: <slug> @ <stage> (<pipeline>, in_progress 3d, quiet 12m — reconcile)  (add STALLED? at quiet 30m+; omit if none non-terminal)
+   Runners: <name> (<task or "no task">, <N> calls, quiet <M>m)  (omit if none)
    Waves: now N across L lane(s), next M  (omit if skipped; one ⚠ line per overlap)
    ```
 
