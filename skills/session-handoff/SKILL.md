@@ -22,68 +22,44 @@ is written from memory, it keeps the story and drops the state.
 
 ## 1. Measure, do not recall
 
-Collect the state with commands, in one or two batches, before writing a line. Skip any
-source the repo does not have.
+**Run `bash scripts/handoff-state.sh` first.** It rewrites `.claude/HANDOFF.md` (at most 60 lines)
+from durable state: branch and last commits, in-progress runs and how long each has been quiet,
+open lanes, TASKS counts and `[~]` rows, the newest decisions, the pending next-action, and a
+paste-ready prompt. Read the file it prints; do not rebuild any of that by hand. Hooks keep it
+current, but the script is the only way to be sure it is current now.
+
+Then measure only what the snapshot does not hold, in one batch, skipping any source the repo
+lacks:
 
 | Source | Command | Gives |
 |---|---|---|
-| Commits | `git log --oneline <session-start>..HEAD` (start = the first sha of the session, or `--since`) | what landed, with shas |
 | Unpushed | `git log --oneline @{u}..HEAD` | what still needs a push (and whose it is) |
 | Dirty tree | `git status --short` | uncommitted work; name each file and whose it is |
-| Backlog | rows touched this session in `TASKS.md` (ticked, added) and the open rows of the active plans | done / next |
-| Lanes | `bash scripts/lanes.sh list` or `git worktree list` | worktrees still open, whether their commits landed, and which are `STALE` (quiet past an hour, not held) |
 | Runners | `bash scripts/runner.sh report` | calls, cost, denials per runner and per task |
 | Leases | `bash scripts/lease.sh list` | anything still held |
-| Pipelines | `.claude/pipeline/*/run.json` with `status` not `complete` | stalled or paused runs |
 | Background jobs | the session's running background tasks; cron jobs the session armed | what will still fire after the clear |
-| Human decisions | the project's decision log and questions file (e.g. `DECISIONS.md`, `HUMAN.md`) | answered this session / still open |
+| Human decisions | the project's questions file (e.g. `HUMAN.md`) | still open |
 
 Anything you cannot measure, mark **unverified** rather than dropping or asserting it.
 
-## 2. Write the note
+## 2. Add what the snapshot cannot know
 
-Default path: `.claude/handoffs/<YYYY-MM-DD>-<slug>.md` (create the folder; `--out` overrides).
-If the project keeps a memory index (for example Claude Code's `MEMORY.md`), add a one-line
-pointer to the note there, so the next session loads it without being told.
+`HANDOFF.md` is regenerated, so never write into it. Put session knowledge in
+`.claude/handoffs/<YYYY-MM-DD>-<slug>.md` (create the folder; `--out` overrides): **at most 10
+lines**, each a fact with provenance (a sha, a command and its result, a `path:line`, a run id).
+Only what durable state cannot show:
 
-Sections, in this order. Target under 150 lines; link, do not paste.
-
-```markdown
-# Hand-off: <session purpose> (<date>)
-
-## Read first
-<3-5 lines: the one thing in flight, the one thing waiting on the human, the first command to run>
-
-## Where things stand
-<per workstream: done (sha), in flight (where, who), next; the plan file each belongs to>
-
-## Waiting on the human
-<each open decision: the question, the recommendation, where it is recorded>
-
-## In flight right now
-<background jobs, armed cron, held leases, open lanes, unpushed commits; how to check each>
-
-## How work is driven
-<the driver recipe as it actually ran: commands, flags, allowlists, review step, landing step,
-with the gotchas that bit; enough to start the next worker without rediscovery>
-
-## Rules that bit this session
-<constraints the next session will hit again: a refused command shape, a race, a slow step>
-
-## First steps for the next session
-1. <concrete command or action>
-2. ...
-```
+- what is waiting on the human, with your recommendation, labelled as one;
+- how work was driven, if the recipe is not obvious from the repo;
+- a rule that bit this session and will bite again (a refused command shape, a race).
 
 Rules:
 
-- **Provenance on every fact:** a sha, a command and its result, a `path:line`, a run id.
-  "Tests pass" without the command is a claim, not a fact.
 - **Uncommitted work is named file by file**, with whose it is. Commit your own first if you
   can; never commit another session's work to make the note tidier.
 - **Denials are copied verbatim** and marked escalated or not. The next session must not retry
   a denied action by another route.
-- **Recommendations are labelled as such**, apart from facts.
+- A decision made or a pitfall found goes to `DECISIONS.md` or `GOTCHAS.md`, not into the note.
 - No secrets, credentials, connection strings or personal data, even when the repo is private.
 
 ## 3. `--review`: how the session's way of working went
@@ -101,8 +77,7 @@ this session's driver with the previous one, from measurements, not impressions:
 
 ## 4. Before you finish
 
-- Re-read the note as the next session would: can it start from "First steps" with nothing
-  else? Every path exists? Every sha is on the branch it names?
-- Tell the user where the note is, and the one decision still waiting on them.
-- **End the reply with the paste-ready block.** Read `references/prompt-template.md` now and fill
-  it from the note's own sections; the user pastes it into the fresh session.
+- Re-read the note as the next session would: every path exists? Every sha is on the branch it names?
+- Tell the user where `.claude/HANDOFF.md` and the note are, and the one decision still waiting on them.
+- **End the reply with the paste-ready block.** Read `references/prompt-template.md` now and print
+  the prompt from the end of `HANDOFF.md`, adding the note's path and its waiting-on-human line.

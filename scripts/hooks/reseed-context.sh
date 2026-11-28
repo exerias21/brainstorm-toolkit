@@ -121,6 +121,9 @@ done < <(ls -t .claude/pipeline/*/run.json 2>/dev/null)
 # A compaction drops the stage contract stage-template.sh injected, so forget which stage
 # it was injected for: the next stage write puts the template back in context.
 [ -n "$env_file" ] && rm -f "$(dirname "$env_file")/.stage-seen" 2>/dev/null
+# Same for the gotchas gotcha-inject.sh showed: compaction dropped them, so show them again.
+rm -f .claude/.gotcha-seen 2>/dev/null
+handoff_file=""; [ -s .claude/HANDOFF.md ] && handoff_file=".claude/HANDOFF.md"
 
 # Sentinel (by path — read bounded in python, never via argv) + queue counts (fail-soft).
 sentinel_file=""; [ -s .claude/.next-action ] && sentinel_file=".claude/.next-action"
@@ -139,17 +142,17 @@ if [ -s DECISIONS.md ]; then
 fi
 
 # No-op guard: nothing loop-shaped on disk -> stay silent (zero token cost).
-if [ -z "$env_file" ] && [ -z "$sentinel_file" ] && [ -z "$dec_file" ]; then exit 0; fi
+if [ -z "$env_file" ] && [ -z "$sentinel_file" ] && [ -z "$dec_file" ] && [ -z "$handoff_file" ]; then exit 0; fi
 
 # $PY was probed above (python3 > python > py, each proven to RUN). A bare
 # `command -v python3` here used to exit the hook silently on Windows, where
 # python3 is usually a Store stub.
 [ -n "$PY" ] || exit 0
 "$PY" - "$env_file" "$slug" "$stage" "$status" "$sentinel_file" "$open_n" "$done_n" "$event" \
-      "$dec_file" "$dec_n" "$dec_last" <<'PY'
+      "$dec_file" "$dec_n" "$dec_last" "$handoff_file" <<'PY'
 import json, sys
 env_file, slug, stage, status, sentinel_file, open_n, done_n, event = sys.argv[1:9]
-dec_file, dec_n, dec_last = (sys.argv[9:12] + ["", "0", ""])[:3]
+dec_file, dec_n, dec_last, handoff_file = (sys.argv[9:13] + ["", "0", "", ""])[:4]
 lines = ["[brainstorm-toolkit reseed] Context was compacted/cleared mid-loop. Durable state lives on disk:"]
 if env_file:
     lines.append(f"- active run: {env_file} (slug {slug}, stage {stage}, status {status})")
@@ -165,6 +168,8 @@ lines.append(f"- queue: TASKS.md ({open_n} open / {done_n} done)")
 if dec_file:
     tail = f'; most recent: "{dec_last}"' if dec_last else ""
     lines.append(f"- decisions: {dec_file} ({dec_n} recorded{tail})")
+if handoff_file:
+    lines.append(f"- handoff snapshot: {handoff_file} (regenerated from durable state; read it first)")
 lines.append("Resume from the envelope/sentinel on disk, not from memory. Do not re-run stages already "
              "marked passed. If unsure where you are, run /sdlc-status.")
 if dec_file:

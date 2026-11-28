@@ -23,11 +23,16 @@ plans/
 docs/plans/*.html
 TASKS.md
 GOTCHAS.md
+GOTCHAS.archive.md
 DECISIONS.md
+DECISIONS.archive.md
 CHEATSHEET.md
 .claude/project.json
 .claude/pipeline/
 .claude/.next-action
+.claude/HANDOFF.md
+.claude/.handoff-sig
+.claude/.gotcha-seen
 # lanes, runners and the merge queue keep their state here
 .claude/parallel/
 .claude/scheduled_tasks.lock

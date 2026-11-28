@@ -184,6 +184,12 @@ order is the difference between "usually closes" and "closes."
    green that was green on one OS only; a `chmod` reported applied that is a
    no-op on Windows). Anything you did not verify by running it does not go in.
 
+   **Plan alternatives:** when the `close --scope plan` output reports
+   `plan_open_remaining` 0 and a plan file exists, also run
+   `bash scripts/record-decision.sh harvest --plan <plan file> --slug <feature_slug>` before
+   anything deletes the plan. It records the plan's `Alternatives Considered` bullets, deduped by
+   title. Under `tasks.writer: "orchestrator"` add `--dry-run` and report the entries instead.
+
    Zero decisions worth recording is a normal outcome — write nothing rather than
    padding. The reseed hook points a post-compaction session at this file, so a
    line that merely restates the diff costs tokens on every future reset.

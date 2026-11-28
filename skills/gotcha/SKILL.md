@@ -43,20 +43,21 @@ Use this format when appending:
 **Added**: YYYY-MM-DD
 **Why**: Root cause explanation.
 **Fix**: The correct approach.
+**Paths**: optional, comma-separated globs of the files it applies to (e.g. `src/db/**, migrations/*.sql`)
 
 Description of the gotcha — what goes wrong and how you'd encounter it.
 ```
+
+Add `**Paths**:` whenever the gotcha belongs to specific files: the `gotcha-inject.sh` hook
+matches it against the file being edited. Omit it for a cross-cutting gotcha.
 
 Place the entry under the correct category heading. If the gotchas file doesn't exist,
 create it with a default category structure (see below). If a similar gotcha already
 exists, update it rather than creating a duplicate.
 
-## When writing code (automatic / model-invoked)
+## When writing code
 
-Before writing or modifying code, read the configured gotchas file and check whether any
-listed gotchas apply to the code you're about to write. If a gotcha applies, follow its
-prescribed fix. You don't need to mention the gotcha to the user unless it materially
-changes your approach from what they might expect.
+With `pipeline.gotchas.inject: true` the `gotcha-inject.sh` hook puts the entries covering a file in context when it is edited; otherwise read the gotchas file before touching an area it covers.
 
 ## Capture at loop-exit (model-invoked) — the shared protocol
 

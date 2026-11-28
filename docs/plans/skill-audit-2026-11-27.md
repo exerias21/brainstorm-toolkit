@@ -423,68 +423,98 @@ unverified.
 Added 2026-11-28 at the operator's direction: "GOTCHA and DECISIONS.md should also be used a bit
 more, or perhaps an ongoing HANDOFF markdown file - this would be bloated quickly and need
 pruning automatically. Anything that can be turned into HOOKS instead of PROSE is for the best."
-Today the files are only read when prose asks for them. `/gotcha` says to consult GOTCHAS.md
-"proactively", and `reseed-context.sh:131-167` points at DECISIONS.md only after a compaction.
-Each step below replaces one such request with a mechanism.
+Today the files are only read when prose asks for them. Each step below replaces one such request
+with a mechanism.
 
-15. **`gotcha-inject.sh`: scoped gotchas when a file is touched.** A PreToolUse(Edit|Write)
-    hook. It does nothing unless `pipeline.gotchas.inject: true`.
-    - **What it injects:** the GOTCHAS.md entries whose `**Paths**:` line (a new optional line,
-      globs) matches the file about to be edited, or whose `## <area>` heading names that
-      file's top folder. They go in as `additionalContext`, at most three entries, each cut to
-      its first 600 characters.
-    - **Once only:** each entry injects once per session (recorded in
-      `.claude/.gotcha-seen`, cleared by `reseed-context.sh` on compaction).
-    - **Format:** add the `**Paths**:` line to `/gotcha`'s entry format. Existing entries keep
-      working through the area heading.
-    - **Prose:** `/gotcha`'s "consult proactively" paragraph shrinks to one line pointing at
-      the hook.
-    - **Cases:** silent unset; silent for an unmatched path; injects a matching entry once;
-      caps at three.
-    Files: `scripts/hooks/gotcha-inject.sh`, `hooks/hooks.json`, `scripts/ci/test-hooks.sh`, `skills/gotcha/SKILL.md`, `scripts/hooks/reseed-context.sh`, `templates/project.json.example`, `docs/CONFIG.md`
+**Shared rules for every step:**
+- **Claude-only hooks:** every new hook is wired in `hooks/hooks.json` and in `setup.sh` (the
+  `install_pretooluse_hook_claude <script> <matcher> <label> <opt-in> <event>` and
+  `install_stop_hook_claude` calls), with a wired-as assertion in `scripts/ci/setup-roundtrip.sh`.
+  Extend the hooks.json `description` string. List no hook script in `sync-global.sh`; do extend
+  its runtime copy if a skill cites a new script. Copilot and Codex reach the same scripts on demand
+  through the skills.
+- **Mechanics:** command `bash "${CLAUDE_PLUGIN_ROOT}/scripts/hooks/<x>.sh"`, short timeout. Exit
+  fast in plain shell before resolving an interpreter. Parse JSON through `_pyresolve.sh`; never
+  `python3`; no jq dependency. UTF-8 in and out, LF only, strip `\r` on read, cut text by
+  characters. Never pass a `/`-leading value as a command argument (MSYS rewrites it); scripts read
+  plan and entry text from files. Write through a temp file in the same directory, then rename.
+  Every no-op and every error exits 0.
+- **Config:** each new key goes in `templates/project.json.example` and `docs/CONFIG.md` (including
+  its hook-to-key table).
+- **Gitignore:** `.claude/HANDOFF.md`, `.claude/.handoff-sig` and `.claude/.gotcha-seen` go in this
+  repo's `.gitignore` and in `setup.sh`'s `ensure_gitignored` block.
+
+15. **`gotcha-inject.sh`: scoped gotchas when a file is touched.** A PreToolUse(Edit|Write) hook,
+    inert unless `pipeline.gotchas.inject: true`.
+    - **Matching, in order:** an entry's `**Paths**:` line (a new optional line, globs), then
+      backticked repo paths in its body. No heading rule: here the `##` headings are topics, not
+      folders. Paths are normalised (backslashes to `/`, project root stripped) before matching.
+    - **What it injects:** at most three entries as `additionalContext`, each the `###` title plus
+      its `**Fix**:` line (or its first 600 characters when it has none).
+    - **Once per session:** `.claude/.gotcha-seen` holds the session id on its first line and the
+      seen titles after it; a new session id resets it. `reseed-context.sh` clears it on
+      compaction.
+    - **Format:** add the optional `**Paths**:` line to `/gotcha`'s entry format. The "consult
+      proactively" body paragraph shrinks to one line pointing at the hook. Leave the frontmatter
+      description alone.
+    - **Cases:** silent unset; silent unmatched; injects by Paths; injects by a backticked path;
+      once per session; a new session re-injects; caps at three; malformed stdin fails open.
+    Files: `scripts/hooks/gotcha-inject.sh`, `hooks/hooks.json`, `setup.sh`, `scripts/ci/setup-roundtrip.sh`, `scripts/ci/test-hooks.sh`, `skills/gotcha/SKILL.md`, `scripts/hooks/reseed-context.sh`, `templates/project.json.example`, `docs/CONFIG.md`, `.gitignore`
 16. **Rejected alternatives reach DECISIONS.md by script.** A plan's `### Appendix: Alternatives
-    Considered` is deleted along with the plan once it is delivered, which is exactly what
-    DECISIONS.md exists to keep.
-    - **`scripts/decisions.sh harvest <plan> --slug <slug>`:** appends one dated
-      `## <date> - <alternative>` entry per "Not chosen" bullet (`rejected`, `why`, `slug`), in
-      the format `reseed-context.sh` already counts.
-    - **Dedup:** skip an entry whose title is already there.
-    - **Where it runs:** `/sdlc` Stage 6 runs it when the run closes a plan's last open phase.
-      The call goes in the skill's Stage 6 gate, not the template, so a skipped template can't
-      skip it.
-    - **Cases:** append, dedup, a plan without the section.
-    Files: `scripts/decisions.sh`, `skills/sdlc/SKILL.md`, `scripts/ci/test-hooks.sh`
-17. **Prune by script, never by hand.** `scripts/decisions.sh prune` and
-    `scripts/gotcha-prune.sh` keep each file under a fixed size.
-    - **DECISIONS.md:** move entries beyond the newest 60, or older than 180 days, to
-      `docs/decisions-archive.md`. Keep each title as a one-line index entry, so a reversal
-      search still finds it.
-    - **GOTCHAS.md:** move entries marked `**Status**: resolved`, or whose cited path no longer
-      exists, to `docs/gotchas-archive.md`.
-    - **Never deletes:** an archived entry is moved, never dropped.
-    - **When it runs:** the existing `run-cost-report.sh` Stop hook calls both when a run
-      settles, so pruning needs no one to remember it. Both print what moved as a
-      `systemMessage`.
-    - **Cases:** under-limit no-op; over-limit moves the oldest; resolved gotcha archived;
-      archive keeps the index line.
-    Files: `scripts/decisions.sh`, `scripts/gotcha-prune.sh`, `scripts/hooks/run-cost-report.sh`, `scripts/ci/test-hooks.sh`, `docs/decisions-archive.md`, `docs/gotchas-archive.md`
+    Considered` is deleted with the plan, which is exactly what DECISIONS.md exists to keep.
+    - **`record-decision.sh harvest --plan <file> --slug <slug>`:** a new subcommand of the existing
+      writer, so title dedup stays in one place. One entry per top-level bullet in that section:
+      the bold lead is the title, the rest is `why`, `rejected` is "plan alternative". It reads the
+      plan itself, so titles never pass through argv.
+    - **Bullet shape:** `skills/brainstorm/templates/plan.md.template` states it:
+      `- **<name>.** Not chosen: <why>`.
+    - **When:** `close-tasks.sh close --scope plan` gains a `plan_open_remaining` count. Stage 6
+      step 3.5 runs the harvest when that count is 0, before anything deletes the plan. No plan
+      file means no harvest. Under `tasks.writer: "orchestrator"` it reports instead of writing.
+    - **Cases:** append, dedup, a `/`-leading title verbatim, an em dash round-trips, a plan without
+      the section, CRLF plan.
+    Files: `scripts/record-decision.sh`, `scripts/close-tasks.sh`, `skills/sdlc/templates/stage-6-handoff.md`, `skills/brainstorm/templates/plan.md.template`, `scripts/ci/test-hooks.sh`
+17. **Prune by script.** `record-decision.sh prune` and `scripts/gotcha-prune.sh` keep each file
+    under a fixed size.
+    - **DECISIONS.md:** entries beyond the newest 60, or older than 180 days by their heading date,
+      move to an archive.
+    - **GOTCHAS.md:** entries marked `**Status**: resolved`, or whose `**Paths**:` globs all match
+      nothing, move to an archive. Free-text paths are never used, because live entries cite paths
+      like `C:\tmp` as examples.
+    - **Archive:** beside the source, `<stem>.archive.md` (no `docs/`, which consumers lack). Its
+      top holds a one-line index of every archived title in the source's heading shape, so a
+      reversal search still finds it. Archive first, then rewrite the source; a re-run is
+      idempotent by title. Never deletes.
+    - **Trigger:** a separate Stop hook, `memory-prune.sh`, inert unless
+      `pipeline.memory.prune: "archive"` (default off: in a consumer repo these files are tracked,
+      and a hook that edits them unasked surprises). It does a cheap count first and runs only over
+      a limit. Limits: `pipeline.memory.decisions_max` (60), `pipeline.memory.decisions_days` (180).
+      It prints what moved, and which files changed, as `systemMessage`. Both scripts also run on
+      demand. This repo turns the key on in its own `.claude/project.json`.
+    - **Cases:** off by default; under-limit no-op; over-limit moves the oldest; a resolved gotcha
+      archived; a prose-only missing path stays; index line kept; re-run idempotent.
+    Files: `scripts/record-decision.sh`, `scripts/gotcha-prune.sh`, `scripts/hooks/memory-prune.sh`, `hooks/hooks.json`, `setup.sh`, `scripts/ci/setup-roundtrip.sh`, `scripts/ci/test-hooks.sh`, `templates/project.json.example`, `docs/CONFIG.md`
 18. **A handoff file that is regenerated, never appended.** `scripts/handoff-state.sh` writes
     `.claude/HANDOFF.md`:
-    - **Contents:** a fixed-size snapshot built only from durable state. That is the branch and
-      last 5 commits, non-terminal envelopes with stage and quiet minutes, open lanes with
-      `STALE`, TASKS counts and the `[~]` rows, the newest 3 DECISIONS titles, and the pending
-      next-action.
-    - **When it runs:** a Stop hook regenerates it whenever an envelope, a lane or TASKS.md
-      changed since the last write (mtime check), so it is always current and never grows.
-    - **What stays out:** prose session knowledge (dead ends, why) is not stored in it.
-      Decisions go to DECISIONS.md, pitfalls to GOTCHAS.md.
-    - **Skill change:** `/session-handoff` becomes "run the script, add at most 10 lines of
-      session knowledge to the hand-off, and print the paste-ready prompt" (step 8). This is
-      the decided shape (`/handoff` as a `/sdlc-status` mode, 2026-09-22): `/sdlc-status
-      --handoff` prints the file plus the prompt. `reseed-context.sh` points at
-      `.claude/HANDOFF.md` after a compaction.
-    - **Cases:** regenerated on change; unchanged when nothing moved; fixed line cap.
-    Files: `scripts/handoff-state.sh`, `scripts/hooks/handoff-refresh.sh`, `hooks/hooks.json`, `skills/session-handoff/SKILL.md`, `skills/sdlc-status/SKILL.md`, `scripts/hooks/reseed-context.sh`, `scripts/ci/test-hooks.sh`, `.gitignore`
+    - **Contents:** a fixed-size snapshot (at most 60 lines) built only from durable state. That
+      is the branch and last 5 commits, `in_progress` envelopes with stage and quiet minutes from
+      `updated_at`, open lanes, TASKS counts and the `[~]` rows, the newest 3 DECISIONS titles, the
+      pending next-action, and a paste-ready prompt in the shape of
+      `skills/session-handoff/references/prompt-template.md`. Any failed source degrades to `n/a`.
+    - **Trigger:** a Stop hook, `handoff-refresh.sh`, default on (`pipeline.handoff.refresh: false`
+      turns it off; it writes only a gitignored file). It regenerates when a signature of the
+      inputs (`.claude/.handoff-sig`: the envelope `run.json` files, the lanes state, TASKS.md,
+      `.claude/.next-action`) differs, or when HANDOFF.md is missing. It reads every file except
+      HANDOFF.md and the signature; a vanished or half-written input skips that row.
+    - **What stays out:** prose session knowledge. Decisions go to DECISIONS.md, pitfalls to
+      GOTCHAS.md.
+    - **Skills:** `/session-handoff` runs the script first, then adds at most 10 lines of session
+      knowledge and prints the prompt. `/sdlc-status --handoff` runs the script and prints the
+      file. Both call `bash scripts/handoff-state.sh` directly, which is how Copilot and Codex get
+      it. `reseed-context.sh` points at `.claude/HANDOFF.md` after a compaction when it exists.
+    - **Cases:** regenerated on change; unchanged when nothing moved; line cap; a git failure
+      degrades; a `/`-leading DECISIONS title appears verbatim; temp file then rename.
+    Files: `scripts/handoff-state.sh`, `scripts/hooks/handoff-refresh.sh`, `hooks/hooks.json`, `setup.sh`, `scripts/ci/setup-roundtrip.sh`, `skills/session-handoff/SKILL.md`, `skills/sdlc-status/SKILL.md`, `scripts/hooks/reseed-context.sh`, `scripts/ci/test-hooks.sh`, `templates/project.json.example`, `docs/CONFIG.md`, `.gitignore`
 
 ### Cross-Module Touchpoints
 

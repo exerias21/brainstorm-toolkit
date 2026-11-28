@@ -8,7 +8,7 @@ description: >
   Invoke via /sdlc-status or when the user asks "what's left?", "current task?",
   "status". Read-only by default; `--prune-stale` and `--reconcile` are opt-in, confirm-gated
   cleanup of stale/orphaned pipeline envelopes.
-argument-hint: "[--prune-stale] [--reconcile]"
+argument-hint: "[--prune-stale] [--reconcile] [--handoff]"
 metadata:
   brainstorm-toolkit-applies-to: claude copilot codex
 ---
@@ -130,10 +130,17 @@ lets you actually clear them — confirm-gated, never automatic:
    it's a synthetic/garbage envelope, remove the `.claude/pipeline/<slug>/`
    directory. Report what was pruned.
 
+## `--handoff` (refresh and print the handoff snapshot)
+
+Run `bash scripts/handoff-state.sh`, then print the file it names (`.claude/HANDOFF.md`)
+verbatim. It regenerates the file from durable state, so this is the one write `--handoff` makes,
+to a gitignored file; skip every other step of this skill.
+
 ## Rules
 
-- Pure read by default, no file writes. The sole exception is `--prune-stale`
-  above, which is explicit and confirm-gated.
+- Pure read by default, no file writes. The exceptions are `--prune-stale`
+  above, which is explicit and confirm-gated, and `--handoff`, which rewrites only the gitignored
+  `.claude/HANDOFF.md`.
 - No subagent calls, no multi-step workflows.
 - Keep the output under 6 lines unless the user asks for detail.
 - If the user wants more (e.g., "show all pending"), list them in a compact table but still no subagent.

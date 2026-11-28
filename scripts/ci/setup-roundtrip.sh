@@ -295,6 +295,51 @@ if [[ "$ST_ROW" != "Bash 10" ]]; then
 fi
 echo "[setup-roundtrip] OK: stage-template PostToolUse hook wired (matcher Bash, timeout 10)"
 
+# The memory-prune Stop hook must be wired with a timeout (inert until pipeline.memory.prune is "archive").
+MP_TIMEOUT="$("$PY" -c '
+import json, sys
+data = json.load(open(sys.argv[1], encoding="utf-8"))
+for entry in data.get("hooks", {}).get("Stop", []):
+    for h in entry.get("hooks", []) or []:
+        if "memory-prune.sh" in (h.get("command") or ""):
+            print(h.get("timeout", ""))
+' "$STOP_GATE_SETTINGS" | tr -d '\r')"
+if [[ "$MP_TIMEOUT" != "10" ]]; then
+  echo "[setup-roundtrip] FAIL: memory-prune Stop hook not wired with timeout 10 in $STOP_GATE_SETTINGS (got: '${MP_TIMEOUT}')" >&2
+  exit 1
+fi
+echo "[setup-roundtrip] OK: memory-prune Stop hook wired (timeout 10)"
+
+# The handoff-refresh Stop hook is on by default and must be wired with a timeout.
+HR_TIMEOUT="$("$PY" -c '
+import json, sys
+data = json.load(open(sys.argv[1], encoding="utf-8"))
+for entry in data.get("hooks", {}).get("Stop", []):
+    for h in entry.get("hooks", []) or []:
+        if "handoff-refresh.sh" in (h.get("command") or ""):
+            print(h.get("timeout", ""))
+' "$STOP_GATE_SETTINGS" | tr -d '')"
+if [[ "$HR_TIMEOUT" != "10" ]]; then
+  echo "[setup-roundtrip] FAIL: handoff-refresh Stop hook not wired with timeout 10 in $STOP_GATE_SETTINGS (got: '${HR_TIMEOUT}')" >&2
+  exit 1
+fi
+echo "[setup-roundtrip] OK: handoff-refresh Stop hook wired (timeout 10)"
+
+# The gotcha-inject hook must be a PreToolUse hook with matcher Edit|Write and timeout 10.
+GI_ROW="$("$PY" -c '
+import json, sys
+data = json.load(open(sys.argv[1], encoding="utf-8"))
+for entry in data.get("hooks", {}).get("PreToolUse", []):
+    for h in entry.get("hooks", []) or []:
+        if "gotcha-inject.sh" in (h.get("command") or ""):
+            print(entry.get("matcher", ""), h.get("timeout", ""))
+' "$STOP_GATE_SETTINGS" | tr -d '')"
+if [[ "$GI_ROW" != "Edit|Write 10" ]]; then
+  echo "[setup-roundtrip] FAIL: gotcha-inject PreToolUse hook not wired as 'Edit|Write 10' in $STOP_GATE_SETTINGS (got: '${GI_ROW}')" >&2
+  exit 1
+fi
+echo "[setup-roundtrip] OK: gotcha-inject PreToolUse hook wired (matcher Edit|Write, timeout 10)"
+
 # 5. sync-global.sh round trip (the shell-install route, README Option C). HOME is pointed
 #    at a scratch dir -- never the real ~/.claude. Run once per JSON backend: jq when
 #    present, then the python fallback (BRAINSTORM_NO_JQ=1 forces it).

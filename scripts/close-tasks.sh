@@ -36,6 +36,8 @@
 #     instead of guessed-closed -- this is the writer/reader key-mismatch case.
 #     Legacy rows with no `_plan:`
 #     tag at all fall back to a path-substring match against --plan-file.
+#     The output also carries `plan_open_remaining`: how many rows for the plan
+#     are still `[ ]` or `[~]` once this close lands (0 = nothing left).
 #     NEVER touches `[ ]` rows -- re-entry rows Stage 6 itself appends land as
 #     `[ ]`, so a later `--resume` reaching Stage 6 again can never close its
 #     own re-entry rows by construction.
@@ -482,6 +484,25 @@ def cmd_close_plan(lines, key, plan_file):
     return matched, unmatched, close_idx
 
 
+def plan_open_remaining(lines, key, plan_file, closing):
+    """Rows for this plan still open (`[ ]` or `[~]`) outside ## Done once the rows
+    in `closing` are closed. 0 means the plan has nothing left to do, which is the
+    moment its appendix may be harvested before the plan file goes away."""
+    sections = parse_sections(lines)
+    plan_base = plan_base_of(plan_file)
+    n = 0
+    for i, line in enumerate(lines):
+        m = ROW_RE.match(line)
+        if not m or i in closing or m.group(2) == 'x':
+            continue
+        sec = section_for(sections, i)
+        if sec is None or sec.lower() == 'done':
+            continue
+        if plan_row_key_match(line, key, plan_base, plan_file)[0]:
+            n += 1
+    return n
+
+
 ROW_TAG_FILTERS = ('bug',)
 
 
@@ -577,6 +598,8 @@ def do_close(args):
         return 2
 
     result = {"match_key": match_key, "matched": matched, "closed": [], "moved": [], "unmatched": unmatched}
+    if args.scope == 'plan':
+        result["plan_open_remaining"] = plan_open_remaining(lines, args.key, args.plan_file, set(close_idx))
 
     if not close_idx:
         print(json.dumps(result, indent=2))

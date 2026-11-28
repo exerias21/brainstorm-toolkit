@@ -863,6 +863,9 @@ ensure_gitignored ".claude/pipeline/"
 ensure_gitignored ".claude/.next-action"
 ensure_gitignored ".claude/.auto-continue-hops"
 ensure_gitignored ".claude/.stop-gate-hops"
+ensure_gitignored ".claude/HANDOFF.md"
+ensure_gitignored ".claude/.handoff-sig"
+ensure_gitignored ".claude/.gotcha-seen"
 ensure_gitignored "ACTION_ITEMS.md"
 
 if [[ "$INSTALL_HOOKS" -eq 1 ]]; then
@@ -878,12 +881,19 @@ if [[ "$INSTALL_HOOKS" -eq 1 ]]; then
     # hook timeout, which can be shorter, making the gate fail OPEN on a slow
     # suite. 310s matches hooks/hooks.json's shipped plugin timeout.
     install_stop_hook_claude stop-gate.sh stop-gate 310
+    # memory-prune.sh is inert until pipeline.memory.prune is "archive"; wiring it is safe by default.
+    install_stop_hook_claude memory-prune.sh memory-prune 10
+    # handoff-refresh.sh is on by default (it writes only the gitignored .claude/HANDOFF.md);
+    # pipeline.handoff.refresh: false turns it off.
+    install_stop_hook_claude handoff-refresh.sh handoff-refresh 10
     echo "[hooks] Claude PreToolUse model-cap hook"
     install_pretooluse_hook_claude
     echo "[hooks] Claude PreToolUse ask-gate hook"
     install_pretooluse_hook_claude ask-gate.sh AskUserQuestion ask-gate "pipeline.question_advisor.gate: true"
     echo "[hooks] Claude PostToolUse stage-template hook"
     install_pretooluse_hook_claude stage-template.sh Bash stage-template 'pipeline.stage_templates: "inject"' PostToolUse
+    echo "[hooks] Claude PreToolUse gotcha-inject hook"
+    install_pretooluse_hook_claude gotcha-inject.sh "Edit|Write" gotcha-inject "pipeline.gotchas.inject: true" PreToolUse
   fi
   if [[ "$want_copilot" -eq 1 ]]; then
     echo "[hooks] Copilot Stop hook"

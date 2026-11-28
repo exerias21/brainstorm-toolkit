@@ -55,3 +55,8 @@ marker so a phase's rows can be told apart from the plan's other rows.
 Preserve every Conventional Approach and Wildcard generated in Step 4 — even the
 rejected ones — with a one-line "why not chosen" note. Future sessions (and the user
 revisiting later) often pick these back up.
+
+One top-level bullet per alternative, in exactly this shape (`/sdlc` copies each into
+DECISIONS.md by script before the plan is deleted):
+
+- **<name>.** Not chosen: <why>

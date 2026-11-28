@@ -14,7 +14,7 @@
 # interpreter resolution -- this script's FIRST CI coverage), and
 # scripts/close-tasks.sh (trailer-only `_manual_`/`_followup_` matching, the
 # phase-aware `reconcile` refinement, `board`'s `manual` field, and `rows`'
-# first-run row lookup), scripts/hooks/stage-template.sh (opt-in template-body
+# first-run row lookup), scripts/record-decision.sh harvest/prune, scripts/gotcha-prune.sh, scripts/hooks/memory-prune.sh, scripts/hooks/stage-template.sh (opt-in template-body
 # injection on a stage change, its once-per-stage memory and size cut), and -- through scripts/ci/test-parallel.sh, called at
 # the end -- scripts/lease.sh, lanes.sh, merge-queue.sh and runner.sh.
 #
@@ -3237,6 +3237,407 @@ PYEOF
   env BRAINSTORM_PYTHON="$REAL_PY_ABS" CLAUDE_PROJECT_DIR="$d" bash "$RESEED_HOOK" <<<'{"source":"compact","hook_event_name":"SessionStart"}' >/dev/null
   [ ! -f "$d/.claude/pipeline/demo/.stage-seen" ] || fail "a compact must clear .stage-seen"
   assert_match "$(st_run "$d")" 'entered stage implement'
+fi
+
+# ── record-decision.sh harvest/prune, gotcha-prune.sh, memory-prune.sh ─────
+RECORD_DECISION="$PLUGIN_ROOT/scripts/record-decision.sh"
+GOTCHA_PRUNE="$PLUGIN_ROOT/scripts/gotcha-prune.sh"
+MP_HOOK="$PLUGIN_ROOT/scripts/hooks/memory-prune.sh"
+EMD="$(printf '\xe2\x80\x94')"
+
+CASE="close-tasks close --scope plan: plan_open_remaining counts the plan's rows still open after the close"
+d="$ROOT_TMP/mem-open"; mkdir -p "$d"
+printf '## Active / Pending\n' > "$d/TASKS.md"
+printf -- '- [~] (P1) Taken row %s plans/p.md _plan: p_\n' "$EMD" >> "$d/TASKS.md"
+printf -- '- [ ] (P1) Parked row %s plans/p.md _plan: p_\n' "$EMD" >> "$d/TASKS.md"
+printf -- '- [ ] (P1) Other plan row %s plans/q.md _plan: q_\n' "$EMD" >> "$d/TASKS.md"
+run_ct "$d" close --file TASKS.md --scope plan --key p --plan-file plans/p.md --dry-run
+assert_match "$CT_OUT" '"plan_open_remaining": 1'
+d="$ROOT_TMP/mem-open0"; mkdir -p "$d"
+printf '## Active / Pending\n' > "$d/TASKS.md"
+printf -- '- [~] (P1) Taken row %s plans/p.md _plan: p_\n' "$EMD" >> "$d/TASKS.md"
+run_ct "$d" close --file TASKS.md --scope plan --key p --plan-file plans/p.md
+assert_match "$CT_OUT" '"plan_open_remaining": 0'
+
+mem_plan() { # <dir> : a plan whose appendix has a /-leading title and an em dash title
+  {
+    printf '# Plan\n\n#### Phase 1\n- do it\n\n### Appendix: Alternatives Considered\n'
+    printf 'Intro line that is not a bullet.\n\n'
+    printf -- '- **/slash first.** Not chosen: it needs a daemon\n  and a second process.\n'
+    printf -- '- **Em %s dash.** Not chosen: costs more\n' "$EMD"
+    printf '    - nested detail that is not a top-level bullet\n\n'
+    printf '## After\n- **Not an alternative.** outside the section\n'
+  } > "$1/plan.md"
+}
+
+CASE="record-decision harvest: one entry per top-level bullet; nested bullets and text outside the section are ignored"
+d="$ROOT_TMP/mem-h1"; mkdir -p "$d"; mem_plan "$d"
+out="$(cd "$d" && bash "$RECORD_DECISION" harvest --plan plan.md --slug demo 2>&1)"
+assert_match "$out" 'harvest: 2 recorded, 0 already present'
+[ "$(grep -c '^## [0-9-]* ' "$d/DECISIONS.md")" = "2" ] || fail "expected 2 headings: $(cat "$d/DECISIONS.md")"
+assert_no_match "$(cat "$d/DECISIONS.md")" 'Not an alternative'
+
+CASE="record-decision harvest: a /-leading title is written verbatim"
+assert_match "$(cat "$d/DECISIONS.md")" "^## [0-9-]* $EMD /slash first\$"
+assert_match "$(cat "$d/DECISIONS.md")" 'rejected:\*\* plan alternative'
+assert_match "$(cat "$d/DECISIONS.md")" 'why:\*\* Not chosen: it needs a daemon and a second process.'
+
+CASE="record-decision harvest: an em dash in the title round-trips and dedups on re-run"
+assert_match "$(cat "$d/DECISIONS.md")" "^## [0-9-]* $EMD Em $EMD dash\$"
+out="$(cd "$d" && bash "$RECORD_DECISION" harvest --plan plan.md --slug demo 2>&1)"
+assert_match "$out" 'harvest: 0 recorded, 2 already present'
+[ "$(grep -c '^## [0-9-]* ' "$d/DECISIONS.md")" = "2" ] || fail "re-run duplicated entries"
+
+CASE="record-decision harvest: dedups against an entry already added by add"
+d="$ROOT_TMP/mem-h2"; mkdir -p "$d"; mem_plan "$d"
+(cd "$d" && bash "$RECORD_DECISION" add --title '/slash first' --why 'earlier' >/dev/null)
+out="$(cd "$d" && bash "$RECORD_DECISION" harvest --plan plan.md 2>&1)"
+assert_match "$out" 'harvest: 1 recorded, 1 already present'
+
+CASE="record-decision harvest: a plan without the section, or no plan file, writes nothing and exits 0"
+d="$ROOT_TMP/mem-h3"; mkdir -p "$d"
+printf '# Plan\n\n- **Bold.** nothing here\n' > "$d/plan.md"
+(cd "$d" && bash "$RECORD_DECISION" harvest --plan plan.md >/dev/null) || fail "non-zero exit"
+[ ! -f "$d/DECISIONS.md" ] || fail "wrote DECISIONS.md for a plan without the section"
+(cd "$d" && bash "$RECORD_DECISION" harvest --plan missing.md >/dev/null) || fail "non-zero exit for a missing plan"
+[ ! -f "$d/DECISIONS.md" ] || fail "wrote DECISIONS.md with no plan file"
+ok
+
+CASE="record-decision harvest: a CRLF plan harvests the same entries"
+d="$ROOT_TMP/mem-h4"; mkdir -p "$d"; mem_plan "$d"
+sed 's/$/\r/' "$d/plan.md" > "$d/plan-crlf.md"
+out="$(cd "$d" && bash "$RECORD_DECISION" harvest --plan plan-crlf.md 2>&1)"
+assert_match "$out" 'harvest: 2 recorded'
+assert_no_match "$(cat "$d/DECISIONS.md")" "$(printf '\r')"
+
+mem_decisions() { # <dir> <n old> : DECISIONS.md with one old-dated entry and <n> recent ones
+  local dd="$1" i
+  {
+    printf '# DECISIONS.md\n\nintro\n\n## 2020-01-01 %s ancient call\n- **why:** old\n' "$EMD"
+    for i in $(seq 1 "$2"); do printf '\n## 2026-11-%02d %s recent call %s\n- **why:** r%s\n' $((i % 28 + 1)) "$EMD" "$i" "$i"; done
+  } > "$dd/DECISIONS.md"
+}
+
+CASE="record-decision prune: moves entries beyond --max and older than --days, keeps an index line"
+d="$ROOT_TMP/mem-p1"; mkdir -p "$d"; mem_decisions "$d" 3
+out="$(cd "$d" && bash "$RECORD_DECISION" prune --max 2 --days 100000 2>&1)"
+assert_match "$out" 'pruned: 2 entries'
+[ "$(grep -c '^## [0-9]' "$d/DECISIONS.md")" = "2" ] || fail "source should keep 2: $(cat "$d/DECISIONS.md")"
+assert_match "$(cat "$d/DECISIONS.md")" 'intro'
+assert_match "$(head -n 12 "$d/DECISIONS.archive.md")" "^## 2020-01-01 $EMD ancient call\$"
+assert_match "$(cat "$d/DECISIONS.archive.md")" 'why:\*\* old'
+
+CASE="record-decision prune: re-run is a no-op and the archive is not duplicated"
+before="$(cat "$d/DECISIONS.archive.md")"
+out="$(cd "$d" && bash "$RECORD_DECISION" prune --max 2 --days 100000 2>&1)"
+assert_match "$out" 'nothing to move'
+[ "$before" = "$(cat "$d/DECISIONS.archive.md")" ] || fail "archive changed on a re-run"
+
+CASE="record-decision prune: an entry already in the archive is not copied twice when it is still in the source"
+d="$ROOT_TMP/mem-p2"; mkdir -p "$d"; mem_decisions "$d" 1
+cp "$d/DECISIONS.md" "$d/DECISIONS.md.keep"
+(cd "$d" && bash "$RECORD_DECISION" prune --max 5 --days 100 >/dev/null)
+cp "$d/DECISIONS.md.keep" "$d/DECISIONS.md"
+(cd "$d" && bash "$RECORD_DECISION" prune --max 5 --days 100 >/dev/null)
+[ "$(grep -c '^## 2020-01-01' "$d/DECISIONS.archive.md")" = "2" ] || fail "expected the title once as index plus once as entry"
+[ "$(grep -c '^## 2020-01-01' "$d/DECISIONS.md")" = "0" ] || fail "source still holds the archived entry"
+
+mem_gotchas() { # <dir>
+  mkdir -p "$1/src"; : > "$1/src/live.py"
+  {
+    printf '# GOTCHAS.md\n\n## Cat\n\n'
+    printf '### Resolved one\n**Status**: resolved\n**Fix**: gone\n\n'
+    printf '### Dead paths\n**Paths**: `gone/**`, nothing.py\n**Fix**: x\n\n'
+    printf '### Live paths\n**Paths**: src/**\n**Fix**: y\n\n'
+    printf '### Prose path only\nSee `no/such/dir/file.py` and `C:\\tmp` for the example.\n**Fix**: z\n'
+  } > "$1/GOTCHAS.md"
+}
+
+CASE="gotcha-prune: archives a resolved entry and one whose Paths globs all match nothing; keeps live and prose-only entries"
+d="$ROOT_TMP/mem-g1"; mkdir -p "$d"; mem_gotchas "$d"
+out="$(bash "$GOTCHA_PRUNE" --file "$d/GOTCHAS.md" --root "$d" 2>&1)"
+assert_match "$out" 'pruned: 2 entries'
+src="$(cat "$d/GOTCHAS.md")"
+assert_no_match "$src" '### Resolved one'
+assert_no_match "$src" '### Dead paths'
+assert_match "$src" '### Live paths'
+assert_match "$src" '### Prose path only'
+
+CASE="gotcha-prune: the archive keeps an index line per title and the full entry; a re-run is a no-op"
+arch="$(cat "$d/GOTCHAS.archive.md")"
+[ "$(printf '%s\n' "$arch" | grep -c '^### Resolved one$')" = "2" ] || fail "want index line plus entry: $arch"
+assert_match "$arch" 'Paths\*\*: `gone/\*\*`'
+out="$(bash "$GOTCHA_PRUNE" --file "$d/GOTCHAS.md" --root "$d" 2>&1)"
+assert_match "$out" 'nothing to move'
+[ "$arch" = "$(cat "$d/GOTCHAS.archive.md")" ] || fail "archive changed on a re-run"
+
+mem_prune_proj() { # <name> <project.json> : scratch project with the over-limit fixtures
+  local pd="$ROOT_TMP/memhook-$1"
+  mkdir -p "$pd/.claude"; printf '%s' "$2" > "$pd/.claude/project.json"
+  mem_decisions "$pd" 4; mem_gotchas "$pd"
+  printf '%s' "$pd"
+}
+mp_run() { env BRAINSTORM_PYTHON="$REAL_PY_ABS" CLAUDE_PROJECT_DIR="$1" HOME="$1" bash "$MP_HOOK" </dev/null; }
+
+if [ -z "$REAL_PY_ABS" ]; then
+  echo "[skip] memory-prune cases: could not resolve an absolute python path on this host"
+else
+  CASE="memory-prune: off by default -- silent and the files are untouched"
+  d="$(mem_prune_proj off '{"pipeline":{}}')"
+  cp "$d/DECISIONS.md" "$d/before.md"
+  assert_empty "$(mp_run "$d")"
+  cmp -s "$d/DECISIONS.md" "$d/before.md" || fail "DECISIONS.md changed while pruning is off"
+  d="$(mem_prune_proj offexplicit '{"pipeline":{"memory":{"prune":"off","decisions_max":1}}}')"
+  assert_empty "$(mp_run "$d")"
+  [ ! -f "$d/DECISIONS.archive.md" ] || fail "archived with prune off"
+
+  CASE="memory-prune: under the limits it is a no-op with no output (decisions only)"
+  d="$ROOT_TMP/memhook-under"; mkdir -p "$d/.claude"
+  printf '%s' '{"pipeline":{"memory":{"prune":"archive","decisions_max":10,"decisions_days":100000}}}' > "$d/.claude/project.json"
+  mem_decisions "$d" 3
+  assert_empty "$(mp_run "$d")"
+  [ ! -f "$d/DECISIONS.archive.md" ] || fail "archived under the limits"
+
+  CASE="memory-prune: over the limit it moves the oldest and reports it as a systemMessage"
+  d="$(mem_prune_proj over '{"pipeline":{"memory":{"prune":"archive","decisions_max":2,"decisions_days":100000}}}')"
+  out="$(mp_run "$d")"
+  assert_match "$out" '"systemMessage": "memory-prune: moved'
+  assert_match "$out" 'DECISIONS.archive.md'
+  [ "$(grep -c '^## [0-9]' "$d/DECISIONS.md")" = "2" ] || fail "source should keep the newest 2"
+  assert_match "$(cat "$d/DECISIONS.archive.md")" 'ancient call'
+
+  CASE="memory-prune: a resolved gotcha is archived, a prose-only missing path stays"
+  assert_match "$out" 'GOTCHAS'
+  assert_no_match "$(cat "$d/GOTCHAS.md")" '### Resolved one'
+  assert_match "$(cat "$d/GOTCHAS.md")" '### Prose path only'
+
+  CASE="memory-prune: a second run is idempotent and silent"
+  assert_empty "$(mp_run "$d")"
+
+  CASE="memory-prune: the decisions_days limit alone triggers the move"
+  d="$ROOT_TMP/memhook-days"; mkdir -p "$d/.claude"
+  printf '%s' '{"pipeline":{"memory":{"prune":"archive","decisions_max":100,"decisions_days":30}}}' > "$d/.claude/project.json"
+  mem_decisions "$d" 1
+  assert_match "$(mp_run "$d")" 'ancient call\|DECISIONS'
+  assert_match "$(cat "$d/DECISIONS.archive.md")" 'ancient call'
+fi
+
+# ── gotcha-inject.sh: scoped gotchas when a file is about to be edited ──────
+GI_HOOK="$PLUGIN_ROOT/scripts/hooks/gotcha-inject.sh"
+GI_ON='{"pipeline":{"gotchas":{"inject":true}}}'
+gi_proj() { # <name> [project.json body]
+  local d="$ROOT_TMP/gi-$1"
+  mkdir -p "$d/.claude" "$d/src"
+  printf '%s' "${2:-$GI_ON}" > "$d/.claude/project.json"
+  cat > "$d/GOTCHAS.md" <<'GOTCHAS_EOF'
+# GOTCHAS.md
+
+## Database
+
+### Migrations lock the table
+**Added**: 2026-01-01
+**Why**: DDL takes a lock.
+**Fix**: Run migrations off-peak.
+**Paths**: migrations/*.sql
+
+### Config loader caches
+Reload needs a restart. See `src/config.py` before touching it.
+**Fix**: Restart the worker after a config edit.
+
+### Cache layer
+The body names `lib/cache/` and nothing else, with no fix line at all.
+
+### One more db thing
+**Fix**: Four.
+**Paths**: db/**
+
+### Third db thing
+**Fix**: Five.
+**Paths**: db/**
+
+### Fourth db thing
+**Fix**: Six.
+**Paths**: db/**
+
+### Fifth db thing
+**Fix**: Seven.
+**Paths**: db/**
+GOTCHAS_EOF
+  printf '%s' "$d"
+}
+gi_run() { # <dir> <file_path> [session_id]
+  local payload
+  payload="$(printf '{"session_id":"%s","tool_name":"Edit","tool_input":{"file_path":"%s"}}' "${3:-s1}" "$2")"
+  env BRAINSTORM_PYTHON="$REAL_PY_ABS" CLAUDE_PROJECT_DIR="$1" HOME="$1" bash "$GI_HOOK" <<<"$payload"
+}
+
+if [ -z "$REAL_PY_ABS" ]; then
+  echo "[skip] gotcha-inject cases: could not resolve an absolute python path on this host"
+else
+  CASE="gotcha-inject: silent when pipeline.gotchas.inject is unset"
+  d="$(gi_proj unset '{"pipeline":{}}')"
+  assert_empty "$(gi_run "$d" "$d/migrations/x.sql")"
+
+  CASE="gotcha-inject: silent for a file no entry covers"
+  d="$(gi_proj unmatched)"
+  assert_empty "$(gi_run "$d" "$d/docs/readme.md")"
+
+  CASE="gotcha-inject: injects by a **Paths** glob, with the title and Fix line"
+  d="$(gi_proj paths)"
+  out="$(gi_run "$d" "$d/migrations/001.sql")"
+  assert_match "$out" '"hookEventName": "PreToolUse"'
+  assert_match "$out" 'Migrations lock the table'
+  assert_match "$out" 'Fix: Run migrations off-peak'
+
+  CASE="gotcha-inject: injects by a backticked repo path, backslashes normalised"
+  d="$(gi_proj ticks)"
+  assert_match "$(gi_run "$d" "$d/src/config.py")" 'Config loader caches'
+  assert_match "$(gi_run "$d" 'src\\config.py' s2)" 'Config loader caches'
+
+  CASE="gotcha-inject: an entry with no Fix line shows its body"
+  d="$(gi_proj nofix)"
+  assert_match "$(gi_run "$d" "$d/lib/cache/store.py")" 'no fix line at all'
+
+  CASE="gotcha-inject: each entry is injected once per session"
+  d="$(gi_proj once)"
+  assert_match "$(gi_run "$d" "$d/migrations/001.sql")" 'Migrations lock the table'
+  assert_empty "$(gi_run "$d" "$d/migrations/002.sql")"
+  [ -f "$d/.claude/.gotcha-seen" ] || fail ".gotcha-seen not written"
+
+  CASE="gotcha-inject: a new session id injects again"
+  assert_match "$(gi_run "$d" "$d/migrations/001.sql" other-session)" 'Migrations lock the table'
+
+  CASE="gotcha-inject: removing .gotcha-seen (a compaction) injects again"
+  rm -f "$d/.claude/.gotcha-seen"
+  assert_match "$(gi_run "$d" "$d/migrations/001.sql" other-session)" 'Migrations lock the table'
+
+  CASE="gotcha-inject: caps at three entries, the rest on the next call"
+  d="$(gi_proj cap)"
+  out="$(gi_run "$d" "$d/db/a.sql")"
+  [ "$(printf '%s' "$out" | grep -o 'db thing' | wc -l | tr -d ' ')" = "3" ] || fail "expected three entries, got: $out"
+  assert_match "$(gi_run "$d" "$d/db/a.sql")" 'Fifth db thing'
+
+  CASE="gotcha-inject: malformed stdin fails open"
+  d="$(gi_proj bad)"
+  assert_empty "$(env BRAINSTORM_PYTHON="$REAL_PY_ABS" CLAUDE_PROJECT_DIR="$d" HOME="$d" bash "$GI_HOOK" <<<'{"inject": true not json')"
+  assert_empty "$(env BRAINSTORM_PYTHON="$REAL_PY_ABS" CLAUDE_PROJECT_DIR="$d" HOME="$d" bash "$GI_HOOK" <<<'')"
+
+  CASE="gotcha-inject: reseed-context.sh clears .gotcha-seen"
+  d="$(gi_proj reseed)"
+  gi_run "$d" "$d/migrations/001.sql" >/dev/null
+  printf '{"source":"compact","hook_event_name":"SessionStart"}' | env BRAINSTORM_PYTHON="$REAL_PY_ABS" CLAUDE_PROJECT_DIR="$d" HOME="$d" bash "$PLUGIN_ROOT/scripts/hooks/reseed-context.sh" >/dev/null 2>&1
+  [ ! -f "$d/.claude/.gotcha-seen" ] || fail ".gotcha-seen survived a compaction"
+  ok
+fi
+
+# ── handoff-state.sh + handoff-refresh.sh: a regenerated .claude/HANDOFF.md ──
+HS="$PLUGIN_ROOT/scripts/handoff-state.sh"
+HR_HOOK="$PLUGIN_ROOT/scripts/hooks/handoff-refresh.sh"
+ho_proj() { # <name> [git]
+  local d="$ROOT_TMP/ho-$1"
+  mkdir -p "$d/.claude/pipeline/demo"
+  printf '%s' '{}' > "$d/.claude/project.json"
+  printf '{"status":"in_progress","feature_slug":"demo","stage":"implement","updated_at":"2020-01-01T00:00:00Z"}' > "$d/.claude/pipeline/demo/run.json"
+  printf '# TASKS.md\n\n- [ ] first open row\n- [~] the active row\n- [x] done row\n' > "$d/TASKS.md"
+  printf '# DECISIONS.md\n\n## 2026-11-01 — old one\n- **slug:** a\n\n## 2026-11-02 — /slash-led title stays verbatim\n- **slug:** a\n' > "$d/DECISIONS.md"
+  if [ "${2:-}" = "git" ]; then
+    git -C "$d" init -q -b main >/dev/null 2>&1
+    git -C "$d" -c user.email=t@t -c user.name=t add -A >/dev/null 2>&1
+    git -C "$d" -c user.email=t@t -c user.name=t commit -qm "first commit" >/dev/null 2>&1
+  fi
+  printf '%s' "$d"
+}
+ho_hs() { env BRAINSTORM_PYTHON="$REAL_PY_ABS" CLAUDE_PROJECT_DIR="$1" HOME="$1" bash "$HS" --root "$1"; }
+ho_hs_args() { local p="$1"; shift; env BRAINSTORM_PYTHON="$REAL_PY_ABS" CLAUDE_PROJECT_DIR="$p" HOME="$p" bash "$HS" "$@"; }
+ho_hook() { env BRAINSTORM_PYTHON="$REAL_PY_ABS" CLAUDE_PROJECT_DIR="$1" HOME="$1" bash "$HR_HOOK" </dev/null; }
+
+if [ -z "$REAL_PY_ABS" ]; then
+  echo "[skip] handoff cases: could not resolve an absolute python path on this host"
+else
+  CASE="handoff-state: writes the snapshot from durable state"
+  d="$(ho_proj snap git)"
+  ho_hs "$d" >/dev/null
+  h="$(cat "$d/.claude/HANDOFF.md")"
+  assert_match "$h" 'branch: main'
+  assert_match "$h" 'first commit'
+  assert_match "$h" 'demo stage implement, quiet [0-9]*m'
+  assert_match "$h" '1 open, 1 in progress, 1 done'
+  assert_match "$h" 'the active row'
+  assert_match "$h" 'Read .claude/HANDOFF.md. In flight: demo'
+
+  CASE="handoff-state: a /-leading DECISIONS title appears verbatim"
+  assert_match "$h" '/slash-led title stays verbatim'
+
+  CASE="handoff-state: a git failure degrades to n/a"
+  d="$(ho_proj nogit)"
+  ho_hs "$d" >/dev/null
+  assert_match "$(cat "$d/.claude/HANDOFF.md")" 'branch: n/a'
+  assert_match "$(cat "$d/.claude/HANDOFF.md")" 'commits: n/a'
+
+  CASE="handoff-state: a missing TASKS.md degrades to n/a"
+  d="$(ho_proj bare)"; rm -f "$d/TASKS.md" "$d/DECISIONS.md"
+  ho_hs "$d" >/dev/null
+  assert_match "$(cat "$d/.claude/HANDOFF.md")" 'TASKS.md: n/a'
+
+  CASE="handoff-state: the file never exceeds 60 lines"
+  d="$(ho_proj cap git)"
+  for i in $(seq 1 30); do printf '%s\n' "- [~] in progress row $i" >> "$d/TASKS.md"; done
+  for i in $(seq 1 12); do mkdir -p "$d/.claude/pipeline/r$i"; printf '{"status":"in_progress","feature_slug":"r%s","stage":"implement"}' "$i" > "$d/.claude/pipeline/r$i/run.json"; done
+  ho_hs "$d" >/dev/null
+  [ "$(wc -l < "$d/.claude/HANDOFF.md" | tr -d ' ')" -le 60 ] || fail "HANDOFF.md over 60 lines"
+  ok
+
+  CASE="handoff-state: --help prints usage and writes nothing"
+  d="$(ho_proj help)"
+  hout="$(ho_hs_args "$d" --help)"
+  assert_match "$hout" 'Usage:'
+  [ ! -e "$d/.claude/HANDOFF.md" ] || fail "--help wrote HANDOFF.md"
+  ok
+
+  CASE="handoff-state: no temp file is left behind"
+  [ ! -f "$d/.claude/HANDOFF.md.tmp" ] || fail "temp file left behind"
+  ok
+
+  CASE="handoff-refresh: writes the file and signature when missing"
+  d="$(ho_proj hook git)"
+  assert_empty "$(ho_hook "$d")"
+  [ -f "$d/.claude/HANDOFF.md" ] && [ -f "$d/.claude/.handoff-sig" ] || fail "HANDOFF.md or .handoff-sig missing"
+  ok
+
+  CASE="handoff-refresh: unchanged when nothing moved"
+  printf 'SENTINEL-EDIT\n' >> "$d/.claude/HANDOFF.md"
+  assert_empty "$(ho_hook "$d")"
+  assert_match "$(cat "$d/.claude/HANDOFF.md")" 'SENTINEL-EDIT'
+
+  CASE="handoff-refresh: regenerated when an input changed"
+  printf -- '- [~] brand new active row\n' >> "$d/TASKS.md"
+  assert_empty "$(ho_hook "$d")"
+  assert_match "$(cat "$d/.claude/HANDOFF.md")" 'brand new active row'
+  assert_no_match "$(cat "$d/.claude/HANDOFF.md")" 'SENTINEL-EDIT'
+
+  CASE="handoff-refresh: regenerated when DECISIONS.md changed"
+  printf '\n## 2026-11-03 — freshly added decision\n- **slug:** a\n' >> "$d/DECISIONS.md"
+  assert_empty "$(ho_hook "$d")"
+  assert_match "$(cat "$d/.claude/HANDOFF.md")" 'freshly added decision'
+
+  CASE="handoff-refresh: regenerated when HANDOFF.md is missing"
+  rm -f "$d/.claude/HANDOFF.md"
+  assert_empty "$(ho_hook "$d")"
+  [ -f "$d/.claude/HANDOFF.md" ] || fail "not regenerated"
+  ok
+
+  CASE="handoff-refresh: pipeline.handoff.refresh false turns it off"
+  d="$(ho_proj off git)"
+  printf '%s' '{"pipeline":{"handoff":{"refresh":false}}}' > "$d/.claude/project.json"
+  assert_empty "$(ho_hook "$d")"
+  [ ! -f "$d/.claude/HANDOFF.md" ] || fail "wrote HANDOFF.md while disabled"
+  ok
+
+  CASE="handoff-refresh: silent in a repo with no toolkit state"
+  d="$ROOT_TMP/ho-empty"; mkdir -p "$d"
+  assert_empty "$(ho_hook "$d")"
+  [ ! -e "$d/.claude" ] || fail "created .claude in an unrelated repo"
+  ok
 fi
 
 # ── parallel orchestration CLIs (lease.sh, lanes.sh, merge-queue.sh,
