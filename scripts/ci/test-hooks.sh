@@ -14,7 +14,8 @@
 # interpreter resolution -- this script's FIRST CI coverage), and
 # scripts/close-tasks.sh (trailer-only `_manual_`/`_followup_` matching, the
 # phase-aware `reconcile` refinement, `board`'s `manual` field, and `rows`'
-# first-run row lookup), and -- through scripts/ci/test-parallel.sh, called at
+# first-run row lookup), scripts/hooks/stage-template.sh (opt-in template-body
+# injection on a stage change, its once-per-stage memory and size cut), and -- through scripts/ci/test-parallel.sh, called at
 # the end -- scripts/lease.sh, lanes.sh, merge-queue.sh and runner.sh.
 #
 # Builds fresh scratch project dirs under /tmp, feeds each hook sample stdin JSON
@@ -3048,6 +3049,195 @@ PYEOF
 approve "$d" '["Beta?"]'
 out="$(CLAUDE_PROJECT_DIR="$d" bash "$ADVICE" check <<<"$(ask_payload 'Alpha?' 'Beta?')")"
 assert_match "$out" '^allow'
+
+# ── stage-template.sh: PostToolUse(Bash) injection of the stage template body ──
+ST_HOOK="$PLUGIN_ROOT/scripts/hooks/stage-template.sh"
+ST_PAYLOAD='{"tool_name":"Bash","tool_input":{"command":"echo ok > .claude/pipeline/demo/run.json"}}'
+
+# st_proj <name> <stage> [status] [project.json body]: scratch project with one envelope.
+st_proj() {
+  local d="$ROOT_TMP/st-$1"
+  mkdir -p "$d/.claude/pipeline/demo" "$d/home"
+  local cfg='{"pipeline":{"stage_templates":"inject"}}'
+  [ -z "${4:-}" ] || cfg="$4"
+  printf '%s' "$cfg" > "$d/.claude/project.json"
+  printf '{"status": "%s", "feature_slug": "demo", "stage": "%s"}' "${3:-in_progress}" "$2" > "$d/.claude/pipeline/demo/run.json"
+  printf '%s' "$d"
+}
+# st_run <project dir> [payload] [hook script]: run the hook the way the harness does.
+st_run() {
+  env BRAINSTORM_PYTHON="$REAL_PY_ABS" CLAUDE_PROJECT_DIR="$1" HOME="$1/home" \
+    bash "${3:-$ST_HOOK}" <<<"${2:-$ST_PAYLOAD}"
+}
+
+if [ -z "$REAL_PY_ABS" ]; then
+  echo "[skip] stage-template cases: could not resolve an absolute python path on this host"
+else
+  CASE="stage-template: silent when pipeline.stage_templates is unset"
+  d="$(st_proj unset implement in_progress '{"pipeline":{}}')"
+  assert_empty "$(st_run "$d")"
+
+  CASE="stage-template: silent when pipeline.stage_templates is off"
+  d="$(st_proj off implement in_progress '{"pipeline":{"stage_templates":"off"}}')"
+  assert_empty "$(st_run "$d")"
+
+  CASE="stage-template: silent for a Bash command that does not touch run.json"
+  d="$(st_proj nocmd implement)"
+  assert_empty "$(st_run "$d" '{"tool_name":"Bash","tool_input":{"command":"ls .claude/pipeline"}}')"
+  assert_empty "$(st_run "$d" '{"tool_name":"Bash","tool_input":{"command":"cat run.json"}}')"
+
+  CASE="stage-template: silent for a non-Bash tool"
+  d="$(st_proj nonbash implement)"
+  assert_empty "$(st_run "$d" '{"tool_name":"Write","tool_input":{"command":".claude/pipeline/demo/run.json"}}')"
+
+  CASE="stage-template: silent on unparseable stdin"
+  d="$(st_proj garbage implement)"
+  assert_empty "$(st_run "$d" 'not json .claude/pipeline run.json')"
+
+  CASE="stage-template: injects the template body once on a stage change"
+  d="$(st_proj inject implement)"
+  out="$(st_run "$d")"
+  assert_match "$out" '"hookEventName": "PostToolUse"'
+  assert_match "$out" 'run demo entered stage implement'
+  [ "$(cat "$d/.claude/pipeline/demo/.stage-seen")" = "implement" ] || fail ".stage-seen was not recorded"
+  assert_match "$out" 'Implementation agent prompt'
+
+  CASE="stage-template: silent on a rewrite with the same stage"
+  assert_empty "$(st_run "$d")"
+
+  CASE="stage-template: a JSON-escaped backslash path also triggers it"
+  d2="$(st_proj bslash implement)"
+  out="$(st_run "$d2" '{"tool_name":"Bash","tool_input":{"command":"type .claude\\pipeline\\demo\\run.json"}}')"
+  assert_match "$out" 'entered stage implement'
+
+  CASE="stage-template: injects again after .stage-seen is removed"
+  rm -f "$d/.claude/pipeline/demo/.stage-seen"
+  assert_match "$(st_run "$d")" 'entered stage implement'
+
+  CASE="stage-template: a new stage injects its own template"
+  printf '{"status": "in_progress", "feature_slug": "demo", "stage": "validate"}' > "$d/.claude/pipeline/demo/run.json"
+  out="$(st_run "$d")"
+  assert_match "$out" 'entered stage validate'
+  [ "$(cat "$d/.claude/pipeline/demo/.stage-seen")" = "validate" ] || fail ".stage-seen did not move to validate"
+
+  CASE="stage-template: a CRLF stage value and .stage-seen are normalised"
+  d="$(st_proj crlf implement)"
+  printf '{"status": "in_progress", "feature_slug": "demo", "stage": "implement\\r"}' > "$d/.claude/pipeline/demo/run.json"
+  printf 'implement\r\n' > "$d/.claude/pipeline/demo/.stage-seen"
+  assert_empty "$(st_run "$d")"
+
+  CASE="stage-template: silent for an unknown stage"
+  d="$(st_proj unknown no-such-stage)"
+  assert_empty "$(st_run "$d")"
+
+  CASE="stage-template: silent for a lane sidecar stage"
+  d="$(st_proj lane implement-api)"
+  assert_empty "$(st_run "$d")"
+
+  CASE="stage-template: silent for plan-validate"
+  d="$(st_proj planval plan-validate)"
+  assert_empty "$(st_run "$d")"
+
+  for st_status in complete paused failed; do
+    CASE="stage-template: a $st_status envelope is skipped"
+    d="$(st_proj "term-$st_status" implement "$st_status")"
+    assert_empty "$(st_run "$d")"
+  done
+
+  CASE="stage-template: two live envelopes each inject once"
+  d="$(st_proj two implement)"
+  mkdir -p "$d/.claude/pipeline/other"
+  printf '{"status": "in_progress", "feature_slug": "other", "stage": "sanity-check"}' > "$d/.claude/pipeline/other/run.json"
+  out="$(st_run "$d")"
+  assert_match "$out" 'run demo entered stage implement'
+  assert_match "$out" 'run other entered stage sanity-check'
+  assert_empty "$(st_run "$d")"
+
+  CASE="stage-template: review stage is silent without pipeline.review_fix.enabled"
+  d="$(st_proj review-off review)"
+  assert_empty "$(st_run "$d")"
+
+  CASE="stage-template: review stage injects with pipeline.review_fix.enabled"
+  d="$(st_proj review-on review in_progress '{"pipeline":{"stage_templates":"inject","review_fix":{"enabled":true}}}')"
+  assert_match "$(st_run "$d")" 'entered stage review'
+
+  CASE="stage-template: generate-evals is silent without eval.runner"
+  d="$(st_proj evals-off generate-evals)"
+  assert_empty "$(st_run "$d")"
+
+  CASE="stage-template: generate-evals injects with eval.runner set"
+  d="$(st_proj evals-on generate-evals in_progress '{"pipeline":{"stage_templates":"inject"},"eval":{"runner":"echo ok"}}')"
+  assert_match "$(st_run "$d")" 'entered stage generate-evals'
+
+  CASE="stage-template: no template found anywhere is silent"
+  d="$(st_proj notpl implement)"
+  mkdir -p "$d/plugin/scripts/hooks" "$d/plugin/skills/sdlc/templates"
+  cp "$ST_HOOK" "$PYRESOLVE_HOOK" "$d/plugin/scripts/hooks/"
+  assert_empty "$(st_run "$d" "$ST_PAYLOAD" "$d/plugin/scripts/hooks/stage-template.sh")"
+
+  CASE="stage-template: falls back to the project's installed templates"
+  mkdir -p "$d/.claude/skills/sdlc/templates"
+  printf 'PROJECT-COPY-MARKER\n' > "$d/.claude/skills/sdlc/templates/stage-2-implement.md"
+  assert_match "$(st_run "$d" "$ST_PAYLOAD" "$d/plugin/scripts/hooks/stage-template.sh")" 'PROJECT-COPY-MARKER'
+
+  CASE="stage-template: falls back to the user-level templates"
+  d="$(st_proj homefb implement)"
+  mkdir -p "$d/plugin/scripts/hooks" "$d/plugin/skills/sdlc/templates" "$d/home/.claude/skills/sdlc/templates"
+  cp "$ST_HOOK" "$PYRESOLVE_HOOK" "$d/plugin/scripts/hooks/"
+  printf 'HOME-COPY-MARKER\n' > "$d/home/.claude/skills/sdlc/templates/stage-2-implement.md"
+  assert_match "$(st_run "$d" "$ST_PAYLOAD" "$d/plugin/scripts/hooks/stage-template.sh")" 'HOME-COPY-MARKER'
+
+  CASE="stage-template: a body with quotes, backslashes and CRLF round-trips as valid JSON"
+  d="$(st_proj json implement)"
+  mkdir -p "$d/plugin/scripts/hooks" "$d/plugin/skills/sdlc/templates"
+  cp "$ST_HOOK" "$PYRESOLVE_HOOK" "$d/plugin/scripts/hooks/"
+  printf 'say "hi" and C:\\path\\to\\file\r\ntab\there \\n literal and unicode caf\xc3\xa9\r\n' \
+    > "$d/plugin/skills/sdlc/templates/stage-2-implement.md"
+  out="$(st_run "$d" "$ST_PAYLOAD" "$d/plugin/scripts/hooks/stage-template.sh")"
+  "$REAL_PY_ABS" - "$out" <<'PYEOF'
+import json, sys
+ctx = json.loads(sys.argv[1])["hookSpecificOutput"]["additionalContext"]
+assert 'say "hi" and C:\\path\\to\\file\n' in ctx, ctx
+assert "\r" not in ctx, ctx
+assert "\\n literal" in ctx, ctx
+assert "caf\u00e9" in ctx, ctx
+PYEOF
+  ok
+
+  CASE="stage-template: a template over the cap is cut at a heading with a truncation pointer"
+  d="$(st_proj cap review in_progress '{"pipeline":{"stage_templates":"inject","review_fix":{"enabled":true}}}')"
+  mkdir -p "$d/plugin/scripts/hooks" "$d/plugin/skills/sdlc/templates"
+  cp "$ST_HOOK" "$PYRESOLVE_HOOK" "$d/plugin/scripts/hooks/"
+  "$REAL_PY_ABS" - "$d/plugin/skills/sdlc/templates/stage-5.7-review-fix.md" <<'PYEOF'
+import sys
+parts = ["# Top\n"]
+for i in range(1, 9):
+    parts.append(f"\n## Section {i}\n\n" + ("filler line for the cap test\n" * 40))
+open(sys.argv[1], "w", encoding="utf-8", newline="").write("".join(parts))
+PYEOF
+  out="$(st_run "$d" "$ST_PAYLOAD" "$d/plugin/scripts/hooks/stage-template.sh")"
+  "$REAL_PY_ABS" - "$out" "$d/plugin/skills/sdlc/templates/stage-5.7-review-fix.md" <<'PYEOF'
+import json, sys
+ctx = json.loads(sys.argv[1])["hookSpecificOutput"]["additionalContext"]
+assert len(ctx.encode("utf-8")) < 9400, len(ctx.encode("utf-8"))
+assert ctx.rstrip().endswith("stage-5.7-review-fix.md for the rest)"), ctx[-200:]
+assert "(truncated - Read " in ctx
+body = ctx.split("(truncated - Read")[0].rstrip("\n")
+assert body.endswith("filler line for the cap test"), body[-80:]
+assert "## Section 1" in body and "## Section 8" not in body
+PYEOF
+  ok
+
+  CASE="stage-template: reseed-context removes .stage-seen on a compact, not on a startup"
+  d="$(st_proj reseed implement)"
+  st_run "$d" >/dev/null
+  [ -f "$d/.claude/pipeline/demo/.stage-seen" ] || fail ".stage-seen missing before the reseed"
+  env BRAINSTORM_PYTHON="$REAL_PY_ABS" CLAUDE_PROJECT_DIR="$d" bash "$RESEED_HOOK" <<<'{"source":"startup","hook_event_name":"SessionStart"}' >/dev/null
+  [ -f "$d/.claude/pipeline/demo/.stage-seen" ] || fail "a startup must not clear .stage-seen"
+  env BRAINSTORM_PYTHON="$REAL_PY_ABS" CLAUDE_PROJECT_DIR="$d" bash "$RESEED_HOOK" <<<'{"source":"compact","hook_event_name":"SessionStart"}' >/dev/null
+  [ ! -f "$d/.claude/pipeline/demo/.stage-seen" ] || fail "a compact must clear .stage-seen"
+  assert_match "$(st_run "$d")" 'entered stage implement'
+fi
 
 # ── parallel orchestration CLIs (lease.sh, lanes.sh, merge-queue.sh,
 #    runner.sh): their own harness, run here so CI covers them too ─────────

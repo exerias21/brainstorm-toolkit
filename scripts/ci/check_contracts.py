@@ -1101,6 +1101,67 @@ def check_shell_install_parity(root: Path) -> list[Finding]:
     return findings
 
 
+# ── stage-template-table (scripts/hooks/stage-template.sh) ──────────────────
+#
+# The hook injects a template body per pipeline stage from a fixed table kept in the script.
+# That table is a second expression of the stage list, so this check fails when a listed
+# template is missing from skills/sdlc/templates/, or when a key is not a canonical stage name
+# from docs/CONVENTIONS.md (plus `handoff`, which real envelopes carry without it being canonical).
+
+STAGE_TEMPLATE_HOOK = "scripts/hooks/stage-template.sh"
+STAGE_TEMPLATE_TOLERATED = {"handoff", "review-fix"}
+_STAGE_TABLE_RE = re.compile(r"# BEGIN stage-template table\n(.*?)# END stage-template table", re.S)
+_STAGE_ROW_RE = re.compile(r'^\s*"([^"]+)"\s*:\s*\[([^\]]*)\]', re.M)
+_STAGE_NAMES_RE = re.compile(r"### Stage names\n.*?```\n(.*?)```", re.S)
+
+
+def canonical_stage_names(root: Path) -> set[str]:
+    conv = root / "docs" / "CONVENTIONS.md"
+    if not conv.is_file():
+        return set()
+    m = _STAGE_NAMES_RE.search(conv.read_text(encoding="utf-8", errors="replace"))
+    names: set[str] = set()
+    for line in (m.group(1).splitlines() if m else []):
+        token = line.split("#", 1)[0].strip()
+        if token and "<" not in token:
+            names.add(token)
+    return names
+
+
+def check_stage_template_table(root: Path) -> list[Finding]:
+    hook = root / STAGE_TEMPLATE_HOOK
+    if not hook.is_file():
+        return []
+    text = hook.read_text(encoding="utf-8", errors="replace")
+    m = _STAGE_TABLE_RE.search(text)
+    if not m:
+        return [Finding(STAGE_TEMPLATE_HOOK, 1,
+                        "no `# BEGIN/END stage-template table` block found", "stage-template-table")]
+    block = m.group(1)
+    start = text[: m.start(1)].count("\n") + 1
+    canonical = canonical_stage_names(root)
+    findings: list[Finding] = []
+    rows = list(_STAGE_ROW_RE.finditer(block))
+    if not rows:
+        findings.append(Finding(STAGE_TEMPLATE_HOOK, start, "stage-template table has no rows",
+                                "stage-template-table"))
+    for row in rows:
+        key, files = row.group(1), re.findall(r'"([^"]+)"', row.group(2))
+        line = start + block[: row.start()].count("\n")
+        if key not in canonical and key not in STAGE_TEMPLATE_TOLERATED:
+            findings.append(Finding(
+                STAGE_TEMPLATE_HOOK, line,
+                f"table key `{key}` is not a canonical stage name in docs/CONVENTIONS.md",
+                "stage-template-table"))
+        for name in files:
+            if not (root / "skills" / "sdlc" / "templates" / name).is_file():
+                findings.append(Finding(
+                    STAGE_TEMPLATE_HOOK, line,
+                    f"table lists `{name}` for `{key}` but skills/sdlc/templates/{name} does not exist",
+                    "stage-template-table"))
+    return findings
+
+
 # ── renames-table (scripts/project-json-renames.json) ───────────────────────
 #
 # The rename table is the single data source for dead project.json keys. The
@@ -1656,6 +1717,7 @@ def run_all(root: Path, phrases_file: Path) -> dict[str, list[Finding]]:
         "body-budget": check_body_budget(root),
         "shell-install-parity": check_shell_install_parity(root),
         "renames-table": check_renames_table(root, phrases_file),
+        "stage-template-table": check_stage_template_table(root),
     }
 
 
@@ -2176,6 +2238,34 @@ def self_test_shell_install_parity() -> bool:
     return ok
 
 
+def self_test_stage_template_table() -> bool:
+    """Self-test for stage-template-table: one non-canonical key and one missing template."""
+    with tempfile.TemporaryDirectory(prefix="check_contracts_selftest_stagetpl_") as tmp:
+        root = Path(tmp)
+        (root / "docs").mkdir(parents=True)
+        (root / "scripts" / "hooks").mkdir(parents=True)
+        (root / "skills" / "sdlc" / "templates").mkdir(parents=True)
+        (root / "skills" / "sdlc" / "templates" / "good.md").write_text("x", encoding="utf-8")
+        (root / "docs" / "CONVENTIONS.md").write_text(
+            "### Stage names\n\n```\nimplement   # Stage 2\nvalidate    # Stage 5\n```\n", encoding="utf-8")
+        (root / STAGE_TEMPLATE_HOOK).write_text(
+            "# BEGIN stage-template table\nTABLE = {\n"
+            '    "implement": ["good.md"],\n'
+            '    "handoff": ["good.md"],\n'
+            '    "bogus-stage": ["good.md"],\n'
+            '    "validate": ["gone.md"],\n'
+            "}\n# END stage-template table\n", encoding="utf-8")
+        findings = check_stage_template_table(root)
+    ok = len(findings) == 2
+    print(
+        f"[{'OK' if ok else 'FAIL'}] stage-template-table: expected 2 violation(s) (one "
+        f"non-canonical key, one missing template), caught {len(findings)}"
+    )
+    for f in findings:
+        print(f"    {f.path}:{f.line}: {f.message}")
+    return ok
+
+
 def self_test_renames_table() -> bool:
     """Self-test for renames-table: a missing table, then a table with one
     uncovered docs row, one unmatched dead-key row and one unknown new key."""
@@ -2238,6 +2328,7 @@ def self_test() -> int:
         "portable-frontmatter": 1,
     }
     results.pop("renames-table", None)  # exercised by self_test_renames_table
+    results.pop("stage-template-table", None)  # exercised by self_test_stage_template_table
     for check, expected in expectations.items():
         found = results[check]
         status = "OK" if len(found) == expected else "FAIL"
@@ -2264,6 +2355,8 @@ def self_test() -> int:
     if not self_test_shell_install_parity():
         ok = False
     if not self_test_renames_table():
+        ok = False
+    if not self_test_stage_template_table():
         ok = False
     if not self_test_description_budget_per_skill():
         ok = False

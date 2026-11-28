@@ -290,7 +290,7 @@ unverified.
 9. **`stage-template.sh`.** A PostToolUse(Bash) hook. It does nothing unless
    `pipeline.stage_templates: "inject"`, and it exits at once unless the Bash command contains
    both `.claude/pipeline/` and `run.json`.
-   - **When it fires:** it reads every non-terminal `run.json` there. For each one whose `stage`
+   - **When it fires:** it reads every `in_progress` `run.json` there (a paused or failed run is not moving). For each one whose `stage`
      differs from the value in `<envelope dir>/.stage-seen`, it looks the stage up in a fixed
      table keyed on the canonical names (`docs/CONVENTIONS.md:72-86`):
      - sanity-check → `stage-1.5-sanity-check.md`
@@ -315,6 +315,33 @@ unverified.
      same stage; silent for an unknown stage; injects again after `.stage-seen` is removed.
    - **Why the body, not a pointer:** `reseed-context.sh` injects a pointer, and pointers are
      what the transcripts show being skipped. Record that in `docs/ENFORCEMENT.md`.
+   - **Trigger stays Bash only:** `run.json` was written through Bash in 667 of 667 audited
+     runs. Match `.claude/pipeline/` with either slash. Run this grep on the raw stdin before
+     resolving an interpreter, so the hook costs nothing on ordinary Bash calls.
+   - **Size cap:** 9,000 bytes is the budget for one injection, shared by its templates (validate
+     injects two). A template that fits goes in whole. One that does not goes in up to
+     the last `##`/`###` heading boundary before 9,000 bytes, followed by
+     `(truncated - Read <path> for the rest)`. Hook context above about 10,000 characters is
+     spilled to a file, so the cap keeps the body in context. Under 400 bytes of budget left, a later template
+     gets a one-line `(not inlined - Read <path>)`.
+   - **Template lookup, first hit wins:** `<script dir>/../../skills/sdlc/templates/` (plugin
+     root), then `$CLAUDE_PROJECT_DIR/.claude/skills/sdlc/templates/` (setup.sh install), then
+     `$HOME/.claude/skills/sdlc/templates/`. No hit: silent.
+   - **Parsing:** source `_pyresolve.sh` and parse with the resolved interpreter, as
+     `next-action.sh` does. Never call `python3`. No interpreter: exit 0 silently. Strip `\r`
+     from the stage value and `.stage-seen`. Emit `hookSpecificOutput.hookEventName:
+     "PostToolUse"`. Every no-op path exits 0.
+   - **Table additions:** generate-evals → `stage-3-evals.md`, only when `eval.runner` is set;
+     decompose → `stage-2a-decompose.md`. `implement-<lane>` and `plan-validate` inject nothing.
+     The `check_contracts.py` check also fails when a table key is not a canonical stage name
+     (plus the tolerated `handoff` and `review-fix`).
+   - **hooks.json entry:** `bash "${CLAUDE_PLUGIN_ROOT}/scripts/hooks/stage-template.sh"`,
+     matcher `Bash`, timeout 10.
+   - **Claude only:** the skills keep their "Read ... now" pointers, which Copilot and Codex
+     follow. No overlay and no shared template gains a hook note.
+   - **Extra cases:** a terminal envelope is skipped; two live envelopes; a body containing
+     quotes and backslashes round-trips as valid JSON; a template over the cap is cut at a
+     heading.
    Files: `scripts/hooks/stage-template.sh`, `scripts/hooks/reseed-context.sh`, `hooks/hooks.json`, `scripts/ci/test-hooks.sh`, `scripts/ci/check_contracts.py`, `templates/project.json.example`, `docs/CONFIG.md`, `docs/ENFORCEMENT.md`
 10. **Measure, then decide the default.** Enable it in bdt-rewrite (a one-line `project.json`
     change, made by that project's own session), run real `/sdlc` work, and re-run mine2.py.
@@ -331,7 +358,15 @@ unverified.
     an ordering hazard, a double write. It never gates and never enters the fix loop. Put it in
     the agent definition, which loads on every dispatch, not only in the template. Record it
     as `data.flow_unplanned[]`.
-    Files: `agents/plan-conformance-validator.md`, `skills/sdlc/templates/stage-5-validate.md`, `skills/sdlc/templates/state-schema.md`
+    - **One home for the examples:** the agent file. `stage-5-validate.md` gets one line (the
+      section exists, is advisory, never gates) and records the field.
+    - **Schema:** `data.flow_unplanned[]` is optional, in both the standard and skill-repo `validate` shapes, so older envelopes and `--resume` still
+      validate. An empty list prints nothing.
+    - **Overlays:** Copilot and Codex run Stage 5 inline, so both `sdlc` overlays gain the same
+      advisory section in one or two lines.
+    - **Invalidated fact:** grep "two separate axes" and "two axes" in the agent, README and
+      `docs/FLOW.md`, and reword by hand. Keep the agent's frontmatter description within budget.
+    Files: `agents/plan-conformance-validator.md`, `skills/sdlc/templates/stage-5-validate.md`, `skills/sdlc/templates/state-schema.md`, `copilot/skills/sdlc/SKILL.md`, `codex/skills/sdlc/SKILL.md`
 
 #### Phase 4 - `/brainstorm --grill`
 

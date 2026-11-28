@@ -280,6 +280,21 @@ if [[ "$STOP_GATE_TIMEOUT" -lt 300 ]]; then
 fi
 echo "[setup-roundtrip] OK: stop-gate Stop hook timeout is ${STOP_GATE_TIMEOUT}s (>= 300s)"
 
+# The stage-template PostToolUse hook must be wired with matcher Bash and timeout 10.
+ST_ROW="$("$PY" -c '
+import json, sys
+data = json.load(open(sys.argv[1], encoding="utf-8"))
+for entry in data.get("hooks", {}).get("PostToolUse", []):
+    for h in entry.get("hooks", []) or []:
+        if "stage-template.sh" in (h.get("command") or ""):
+            print(entry.get("matcher", ""), h.get("timeout", ""))
+' "$STOP_GATE_SETTINGS" | tr -d '')"
+if [[ "$ST_ROW" != "Bash 10" ]]; then
+  echo "[setup-roundtrip] FAIL: stage-template PostToolUse hook not wired as 'Bash 10' in $STOP_GATE_SETTINGS (got: '${ST_ROW}')" >&2
+  exit 1
+fi
+echo "[setup-roundtrip] OK: stage-template PostToolUse hook wired (matcher Bash, timeout 10)"
+
 # 5. sync-global.sh round trip (the shell-install route, README Option C). HOME is pointed
 #    at a scratch dir -- never the real ~/.claude. Run once per JSON backend: jq when
 #    present, then the python fallback (BRAINSTORM_NO_JQ=1 forces it).

@@ -78,19 +78,36 @@ exercise "does this ~150-line script emit the right JSON for this stdin," but it
 "does this 1,398-line script still say what the prose says" without becoming a second prose
 document itself. See `docs/PROSE-FIDELITY.md` for the full case history of why it was deleted.
 
-## The nine unopened pointers — prose-only today, and what determinism would cost
+## The nine unopened pointers — a cheaper question, then a hook
 
 `/sdlc`'s `**Read skills/sdlc/templates/<x>.md now**` pointers fire at nine points; an audited run
-read zero of them (795 lines of stage contract unread), and nothing caught it. This case passes
-Q1 (the rule fails silently exactly when the model skips it) but stalls on Q2: a `PreToolUse` or
-`PostToolUse` hook can confirm a `Read` tool call happened, but confirming the model *read* the
-file is not the same claim as confirming it *loaded the stage contract before acting on it* —
-that requires correlating a `Read` call's timing and path against the specific stage's later tool
-calls, which means parsing `transcript_path` rather than a single stdin JSON payload. That is a
-materially bigger, stateful check than the two shipped hooks, and nobody has built or tested it.
-Until someone does, this rule stays exactly where `docs/PROSE-FIDELITY.md`'s prescriptive-prose
-lever leaves it: the fix is tighter prose, not a hook, unless a future measurement shows the
-tighter prose still isn't followed.
+read zero of them (795 lines of stage contract unread), and nothing caught it. Q1 yes: the rule
+fails silently exactly when the model skips it. The first framing stalled on Q2: confirming that
+the model *read* a file, or *loaded the stage contract before acting on it*, means correlating a
+`Read` call's timing and path against later tool calls, which needs `transcript_path` and is a
+stateful check nobody built.
+
+The question that is cheap is a different one: not "did the model read it" but "is the body in
+context now". `scripts/hooks/stage-template.sh` (`PostToolUse(Bash)`, opt-in via
+`pipeline.stage_templates: "inject"`) answers that without a transcript. `run.json` is written
+through Bash, so when a Bash command touches an `in_progress` envelope whose `stage` differs from
+the one recorded in its `.stage-seen`, the hook injects that stage's template **body** as
+`additionalContext`, once per stage per envelope. Q2 yes (stdin JSON, a `project.json` key, a
+fixed stage-to-file table), Q3 yes (`scripts/ci/test-hooks.sh`, and `check_contracts.py` fails if
+the table names a missing template or a non-canonical stage), Q4 n/a (it adds context, it does not
+prevent anything).
+
+- **Body, not pointer.** `reseed-context.sh` injects a pointer, and pointers are what the
+  transcripts show being skipped. A body that is already in context cannot be skipped. The cost is
+  bytes on every stage entry, which is why it is opt-in and capped at 9,000 bytes per event (a
+  template over the cap is cut at the last `##`/`###` heading and ends with a Read pointer, since
+  hook context past about 10,000 characters is spilled to a file and would leave the body out of
+  context).
+- **No transcript.** Compaction rewrites the transcript, so "already injected" read from it would
+  be stale. `.stage-seen` is the memory, and `reseed-context.sh` deletes the active envelope's copy
+  on a compact/clear so the next stage write injects again.
+- **Claude only.** Copilot and Codex have no PostToolUse hook; they keep the skill's own
+  `Read ... now` pointers, and no overlay or shared template carries a note about the hook.
 
 ## `stop-gate.sh`'s `test.unit` — a hook that needed a trust check, not just a determinism check
 

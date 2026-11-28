@@ -255,7 +255,10 @@ lane. On Claude, `converge.json` also carries `data.dispatch`: `[{lane, agent_id
   "flow": [
     { "step": "POST /orders -> queue -> worker", "verdict": "OK", "evidence": "app/api.py:41" }
   ],
-  "flow_witnessed": true
+  "flow_witnessed": true,
+  "flow_unplanned": [
+    { "flow": "retry path in the new worker", "issue": "a second write bypasses the queue", "evidence": "app/worker.py:57" }
+  ]
 }
 ```
 
@@ -267,6 +270,9 @@ for the touched surfaces. It is a **gate input, not decoration**: when it is `fa
 axis is advisory — its findings are still written here and still reported, but they cannot fail
 the stage or open the fix loop (`skills/sdlc/templates/stage-5-validate.md` §3). The requirements
 axis gates either way. Both arrays are absent when there was no plan target to check against.
+**`flow_unplanned[]`** is optional (older envelopes and `--resume` lack it): advisory entries
+`{flow, issue, evidence}` for flows the diff changes that the plan does not mention. It never gates
+and never opens the fix loop.
 
 #### `validate` (skill-repo mode — replaces standard layers)
 ```json
@@ -289,11 +295,12 @@ axis gates either way. Both arrays are absent when there was no plan target to c
   "flow": [
     { "step": "Stage 5 loads stage-5-skill-repo.md", "verdict": "OK", "evidence": "skills/sdlc/SKILL.md:351" }
   ],
-  "flow_witnessed": false
+  "flow_witnessed": false,
+  "flow_unplanned": []
 }
 ```
 
-`requirements[]`, `flow[]` and `flow_witnessed` are the same fields the standard shape above
+`requirements[]`, `flow[]`, `flow_witnessed` and the optional advisory `flow_unplanned[]` are the same fields the standard shape above
 documents, present **only when there is a plan target** (`templates/stage-5-skill-repo.md`'s
 "Plan axis" section). `flow_witnessed` is unconditionally `false` here — skill-repo mode has no
 test evidence to witness a flow — so the flow axis is always advisory; the requirements axis

@@ -81,7 +81,7 @@ default) per `skills/sdlc/templates/models.md`, printing `model: validate=<tier>
 > step isn't there). This catches the case where every individual criterion passes but the
 > end-to-end path silently deviates — wrong ordering, a skipped step, a different module doing
 > the work.
-> Return `{requirements: [...], flow: [...], requirements_green: bool, flow_green: bool}`.
+> Return `{requirements: [...], flow: [...], flow_unplanned: [...], requirements_green: bool, flow_green: bool}`.
 > `requirements_green` is false if any requirement is missing. `flow_green` is false if any flow
 > step is `MISMATCH`/`MISSING`. Report the two independently — never collapse them into one
 > verdict; the orchestrator gates them differently.
@@ -103,7 +103,10 @@ texts that are both present — the plan and the diff — and it is the pipeline
 a plan step that was silently never implemented. A test suite cannot fail for a step nobody
 wrote, especially one whose tests Stage 3 generated from the implementation in this same run.
 
-Axis (b) is the flow trace; its results live in `validate.json`'s `data.flow[]`.
+Axis (b) is the flow trace; its results live in `validate.json`'s `data.flow[]`. The agent also
+reports an advisory third section, flows the diff changes that the plan does not mention, kept in
+`data.flow_unplanned[]`; it never gates and never enters the fix loop. Print its entries, and
+nothing when the list is empty.
 
 ### 3. Gate
 
@@ -115,7 +118,7 @@ plan.
 
 **Writes** `stage-outputs/validate.json` with `data.layers{logs,frontend,backend,e2e,eval}`,
 `data.new_failures[]`, `data.preexisting_failures[]`, `data.plan_refs[]`, `data.requirements[]`, `data.flow[]`,
-`data.flow_witnessed`. `/sdlc-status` and `/repo-health` read `validate.json` for all of it.
+`data.flow_witnessed`, `data.flow_unplanned[]`. `/sdlc-status` and `/repo-health` read `validate.json` for all of it.
 
 **On green**, also advance `run.json`: set `stage` to the next enabled stage (`review` when
 Stage 5.7 is on, otherwise the next stage in `state-schema.md`'s pipeline order), append

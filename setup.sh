@@ -562,16 +562,18 @@ install_stop_hook_claude() {
   fi
 }
 
-# Install a PreToolUse hook into the consumer's Claude settings. Each script is inert until its
+# Install a PreToolUse (or, via $5, PostToolUse) hook into the consumer's Claude settings. Each script is inert until its
 # project.json key opts in, so wiring it is safe by default. Same idempotent jq merge as the Stop
 # hook, keyed on the exact command string.
 # $1 = hook script basename (default enforce-model-cap.sh), $2 = matcher (default Agent),
-# $3 = label for the log lines (default model-cap), $4 = the opt-in key named in the log line.
+# $3 = label for the log lines (default model-cap), $4 = the opt-in key named in the log line,
+# $5 = hook event (default PreToolUse).
 install_pretooluse_hook_claude() {
   local script="${1:-enforce-model-cap.sh}"
   local matcher="${2:-Agent}"
   local label="${3:-model-cap}"
   local optin="${4:-pipeline.enforce_cap: true}"
+  local event="${5:-PreToolUse}"
   local settings="$TARGET/.claude/settings.json"
   local cmd
   if [[ "$COPY_SCRIPTS" -eq 1 ]]; then
@@ -582,25 +584,25 @@ install_pretooluse_hook_claude() {
     cmd="bash $hook_path_escaped"
   fi
   if ! command -v jq >/dev/null 2>&1; then
-    hook_merge_py "$settings" "PreToolUse" "$cmd" "Claude PreToolUse $label hook" --matcher "$matcher" --timeout 10 || return 1
+    hook_merge_py "$settings" "$event" "$cmd" "Claude $event $label hook" --matcher "$matcher" --timeout 10 || return 1
     return
   fi
   mkdir -p "$(dirname "$settings")"
   [[ -f "$settings" ]] || echo '{}' > "$settings"
-  if jq -e --arg cmd "$cmd" 'any(.hooks.PreToolUse[]?.hooks[]?; .command == $cmd)' "$settings" >/dev/null 2>&1; then
-    echo "  skip: Claude PreToolUse $label hook already wired ($cmd)"
+  if jq -e --arg cmd "$cmd" --arg event "$event" 'any(.hooks[$event][]?.hooks[]?; .command == $cmd)' "$settings" >/dev/null 2>&1; then
+    echo "  skip: Claude $event $label hook already wired ($cmd)"
     return
   fi
   local tmp; tmp="$(mktemp)"
-  if jq --arg cmd "$cmd" --arg matcher "$matcher" '
+  if jq --arg cmd "$cmd" --arg matcher "$matcher" --arg event "$event" '
     .hooks //= {} |
-    .hooks.PreToolUse //= [] |
-    .hooks.PreToolUse += [{ "matcher": $matcher, "hooks": [{ "type": "command", "command": $cmd, "timeout": 10 }] }]
+    .hooks[$event] //= [] |
+    .hooks[$event] += [{ "matcher": $matcher, "hooks": [{ "type": "command", "command": $cmd, "timeout": 10 }] }]
   ' "$settings" > "$tmp" && mv "$tmp" "$settings"; then
-    echo "  wrote: $settings (added PreToolUse $label hook; inert until $optin)"
+    echo "  wrote: $settings (added $event $label hook; inert until $optin)"
   else
     rm -f "$tmp"
-    echo "  error: failed to update $settings with the PreToolUse $label hook" >&2
+    echo "  error: failed to update $settings with the $event $label hook" >&2
     return 1
   fi
 }
@@ -880,6 +882,8 @@ if [[ "$INSTALL_HOOKS" -eq 1 ]]; then
     install_pretooluse_hook_claude
     echo "[hooks] Claude PreToolUse ask-gate hook"
     install_pretooluse_hook_claude ask-gate.sh AskUserQuestion ask-gate "pipeline.question_advisor.gate: true"
+    echo "[hooks] Claude PostToolUse stage-template hook"
+    install_pretooluse_hook_claude stage-template.sh Bash stage-template 'pipeline.stage_templates: "inject"' PostToolUse
   fi
   if [[ "$want_copilot" -eq 1 ]]; then
     echo "[hooks] Copilot Stop hook"

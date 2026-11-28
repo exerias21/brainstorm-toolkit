@@ -264,6 +264,11 @@ Everything else is identical, including the rule that matters most here: **the f
 only when witnessed.** With no test evidence from step 1, flow findings are advisory — they
 cannot fail the stage or open the fix loop. The requirements axis gates either way.
 
+Add one advisory section to the plan check: flows this diff changes that the plan does not
+mention (a branch nothing reaches, a second path bypassing the new one, an ordering hazard, a
+double write), each with a `file:line`. Record them as `data.flow_unplanned[]`; they never gate
+and never enter the fix loop.
+
 ## Stages 5.7 / 5.8 — Adversarial review + fix loop
 
 **Opt-in, permanently OFF by default.** Activates only on an explicit

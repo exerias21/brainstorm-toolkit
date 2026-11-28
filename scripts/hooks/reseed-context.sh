@@ -118,6 +118,10 @@ while IFS= read -r cand; do
   esac
 done < <(ls -t .claude/pipeline/*/run.json 2>/dev/null)
 
+# A compaction drops the stage contract stage-template.sh injected, so forget which stage
+# it was injected for: the next stage write puts the template back in context.
+[ -n "$env_file" ] && rm -f "$(dirname "$env_file")/.stage-seen" 2>/dev/null
+
 # Sentinel (by path — read bounded in python, never via argv) + queue counts (fail-soft).
 sentinel_file=""; [ -s .claude/.next-action ] && sentinel_file=".claude/.next-action"
 open_n="$(grep -c '^- \[ \]' TASKS.md 2>/dev/null || true)"; open_n="${open_n:-0}"
