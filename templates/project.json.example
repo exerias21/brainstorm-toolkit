@@ -150,7 +150,8 @@
     "_gotchas_comment": "Claude-only, default off. Set inject to true to wire the PreToolUse(Edit|Write) hook scripts/hooks/gotcha-inject.sh: before a file is edited, the GOTCHAS.md entries that cover it (an optional **Paths**: line of globs, else a backticked repo path in the entry body) are put in context, at most three per call, once per session. It never blocks.",
     "gotchas": { "inject": false },
     "_handoff_comment": "Default on. The Stop hook scripts/hooks/handoff-refresh.sh regenerates the gitignored .claude/HANDOFF.md (a snapshot of at most 60 lines built by scripts/handoff-state.sh) whenever the pipeline envelopes, lanes, TASKS.md, .claude/.next-action or HEAD changed. Set refresh to false to turn it off.",
-    "handoff": { "refresh": true },
+    "handoff": { "refresh": true, "route": "auto" },
+    "_handoff_route_comment": "How /brainstorm Step 8 hands a finished plan on. \"auto\" (default): \"queue\" when .claude/parallel/queue.md exists, else \"sdlc\". \"sdlc\": write the /sdlc <plan> next-action sentinel. \"queue\": write no sentinel; the plan's TASKS.md rows wait for the orchestrator's refill step to brief and queue them as lanes.",
     "_stop_gate_comment": "Claude/Codex only (Copilot gets no wiring), default \"off\". Set \"tests\" to make the Stop hook scripts/hooks/stop-gate.sh re-run test.unit whenever an /sdlc run's envelope is in_progress and block the handoff (decision:block) on a red result, bounded by pipeline.loop.max_hops consecutive failures before it stands down. Inert (zero output) unless stop_gate is \"tests\" AND an in_progress envelope exists AND test.unit is configured. It never blocks when test.unit is missing on PATH, and it stands down for stop_hook_active or a pending .claude/.next-action sentinel so it is never a second Stop-hook blocker -- see docs/SEAM.md.",
     "stop_gate": "off",
     "_stop_gate_timeout_comment": "Seconds before stop-gate.sh gives up on test.unit (timeout(1)). Default 300.",
@@ -219,7 +220,7 @@
     },
 
     "question_advisor": {
-      "_comment": "Optional, OFF by default. When enabled is true, /sdlc and /brainstorm run the advisor pass in skills/sdlc/templates/operator-gate.md before asking you anything: an advisor (models.question_advisor) drops questions the decision log, a ticked TASKS.md row or the code already answers, and rewrites the rest in plain words, at most 4. With gate also true, the Claude-only PreToolUse(AskUserQuestion) hook scripts/hooks/ask-gate.sh denies a question the advisor did not approve; it covers the question tool only, not plain-text questions, and the file .claude/pipeline/_advice/off lets everything through. Copilot/Codex have no hook: the protocol is the whole control.",
+      "_comment": "Optional, OFF by default. When enabled is true, /sdlc and /brainstorm run the advisor pass in skills/sdlc/templates/operator-gate.md before asking you anything: an advisor (models.question_advisor) drops questions the decision log, a ticked TASKS.md row or the code already answers (never one you asked for by name: that one is kept, with the ruling shown), lists every drop in the round's message, and rewrites the rest in plain words, at most 4. With gate also true, the Claude-only PreToolUse(AskUserQuestion) hook scripts/hooks/ask-gate.sh denies a question the advisor did not approve; it covers the question tool only, not plain-text questions, and the file .claude/pipeline/_advice/off lets everything through. Copilot/Codex have no hook: the protocol is the whole control.",
       "enabled": false,
       "gate": false,
       "measure_first": [],

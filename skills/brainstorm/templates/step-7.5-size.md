@@ -24,5 +24,11 @@ are **independent**, because then a second session costs nothing but re-reading 
 and each slice starts clean. Never split a sequentially-dependent chain to hit a number;
 that trades real working context for a metric.
 
+**Past one session, say so and name the split.** When the plan has 3 or more phases, or more
+than 10 steps, it will not fit one `/sdlc` session whatever the dependencies: recommend one
+session per phase (`/sdlc <N-M>`, the phase's `TASKS.md` row range), in phase order, and print
+`split: <n> sessions, one per phase` under the size line. A later phase that depends on an
+earlier one is still a separate session, started after the earlier one lands.
+
 If the user shares the last run's cost report, prefer its measured number over this
 estimate.

@@ -40,7 +40,7 @@ MODEL=""                 # optional model override (--model / -m)
 DRY_RUN="0"
 TASKS_FILE="TASKS.md"
 PROJECT_JSON=".claude/project.json"
-MODE="batch"             # batch | lane | cron-line
+MODE="batch"             # batch | lane | cron-line | init-tick
 MINUTE="17"
 
 usage() {
@@ -48,6 +48,7 @@ usage() {
 usage: loop-runner.sh [--queue X] [--fresh yes|no] [--engine claude|codex] [--model M] [--dry-run]
        loop-runner.sh --lane [--queue X] [--dry-run]
        loop-runner.sh cron-line [--minute M]
+       loop-runner.sh init-tick
   --queue X     items per fresh process (batch size). Default: project.json
                 pipeline.loop.batch_size > pipeline.loop.max_items > 5.
   --fresh no    run the whole queue in ONE process (no context reset).
@@ -57,12 +58,15 @@ usage: loop-runner.sh [--queue X] [--fresh yes|no] [--engine claude|codex] [--mo
   --lane        item mode: one lane, one fresh runner and one landing per TASKS.md row, up to
                 --queue X rows (default pipeline.loop.max_items, else 5). For cron.
   cron-line     print a crontab line for this repo (never installs it); --minute M, default 17.
+  init-tick     write .claude/tick.md (the orchestrator tick prompt) and .claude/parallel/queue.md
+                (an empty queue table); refuses, writing nothing, when either already exists.
 Extra engine flags: set LOOP_RUNNER_EXTRA (e.g. LOOP_RUNNER_EXTRA='--max-budget-usd 5').
 USAGE
   exit 2
 }
 
 if [ "${1:-}" = "cron-line" ]; then MODE="cron-line"; shift; fi
+if [ "${1:-}" = "init-tick" ]; then MODE="init-tick"; shift; fi
 while [ $# -gt 0 ]; do
   case "$1" in
     --queue)   BATCH="${2:-}"; shift 2 ;;
@@ -76,6 +80,29 @@ while [ $# -gt 0 ]; do
     *) echo "unknown arg: $1" >&2; usage ;;
   esac
 done
+
+# ── init-tick: before any pre-flight or lease ───────────────────────────────────────────
+if [ "$MODE" = "init-tick" ]; then
+  [ $# -eq 0 ] || { echo "init-tick takes no arguments" >&2; usage; }
+  TICK_REL="skills/orchestrate-parallel-agents/references/tick-prompt.md"
+  tmpl=""
+  for c in "$HERE/../$TICK_REL" "$PROJ/.claude/$TICK_REL" "$PROJ/.github/$TICK_REL" "$PROJ/.agents/$TICK_REL"; do
+    if [ -f "$c" ]; then tmpl="$c"; break; fi
+  done
+  [ -n "$tmpl" ] || { echo "[loop-runner] init-tick: cannot find tick-prompt.md (looked beside the scripts and under the .claude, .github and .agents skills)" >&2; exit 1; }
+  TICK_OUT="$PROJ/.claude/tick.md"
+  QUEUE_OUT="$PROJ/.claude/parallel/queue.md"
+  for f in "$TICK_OUT" "$QUEUE_OUT"; do
+    if [ -e "$f" ]; then echo "[loop-runner] init-tick: $f already exists; nothing written. Delete it first to start over." >&2; exit 1; fi
+  done
+  table="$(awk '/^```queue[[:space:]]*$/{on=1; next} on && /^```/{exit} on{print}' "$tmpl" | tr -d '\r')"
+  [ -n "$table" ] || { echo "[loop-runner] init-tick: no queue table block in $tmpl" >&2; exit 1; }
+  mkdir -p "$PROJ/.claude/parallel"
+  cp "$tmpl" "$TICK_OUT"
+  printf '%s\n' "$table" > "$QUEUE_OUT"
+  printf '[loop-runner] wrote %s and %s\n' "$TICK_OUT" "$QUEUE_OUT"
+  exit 0
+fi
 
 # ── item mode and cron-line ─────────────────────────────────────────────────────────────
 # The tools a runner needs for /sdlc: the lean default loads no Skill and no Agent, and

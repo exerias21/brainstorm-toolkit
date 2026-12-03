@@ -215,6 +215,9 @@ credential, a manual verification) — `/sdlc`'s scope gate and `close-tasks.sh`
 skip a `_manual_` row rather than trying to execute it. If `TASKS.md` doesn't exist, create it
 from `templates/TASKS.md.template` (or with minimal sections).
 
+**Before the plan is final, read `skills/brainstorm/templates/step-6-checks.md` now** and run
+it: the citation check on the draft, and the rows in `TASKS.md` that predate the plan.
+
 ### Step 6.5: Multi-pass Vet (mode-gated)
 
 **Off unless a vet mode is explicitly requested** (`--vet`, or the user asking for a review
@@ -223,6 +226,10 @@ template. When a mode *is* set, **read `skills/brainstorm/templates/vet-modes.md
 it; it carries the modes, their prompts, the merge rule and the post-vet hand-back. On this
 runtime run each pass **inline and sequentially** in the session (no sub-agents) — the cap is
 advisory here, so set your session model to the cap tier for the savings.
+
+**One exception:** when the plan's acceptance is a match against an existing system (parity,
+shadow or reconciliation), ask once, recommending yes, whether to run the intent vet: a
+comparison fed by the old system's own answer passes while the new one is wrong.
 
 ### Step 7: Validate the Plan
 
@@ -241,6 +248,10 @@ to the user for review):
 If the plan passes, move to Step 8. Otherwise, revise it with the user.
 
 ### Step 8: Continue the flow
+
+**Orchestrated repo first.** When `pipeline.handoff.route` is `"queue"`, or `"auto"` (the
+default) and `.claude/parallel/queue.md` exists, **read `skills/brainstorm/templates/step-8-queue.md`
+now** and run it instead of the rest of this step.
 
 Don't stop at the plan file — keep the momentum into delivery. Continue
 whichever pipeline flow has been used this session; default to `/sdlc`

@@ -271,6 +271,66 @@ started no lanes.
    Seed it from bdt's `.claude/skills/orch-agent/tick.md`, with the bdt-specific steps removed.
    - Files: `skills/orchestrate-parallel-agents/references/tick-prompt.md`, `scripts/loop-runner.sh`
 
+   **9a. The queue file and the refill step.** The template drives lanes from a queue file,
+   `.claude/parallel/queue.md`: one markdown table, columns `lane | row | state | starts when |
+   reviewer | notes`. `row` is a unique substring of the TASKS.md row. States: QUEUED, RUNNING,
+   IN REVIEW, FIX-n SENT, ACCEPTED, LANDING, DONE <sha>, BLOCKED (<why>), LAND FAILED (<why>).
+   The template carries an empty copy of that table (a fenced block `init-tick` writes to
+   `.claude/parallel/queue.md` when the file is absent).
+   - **Refill step** (after "start the next lanes"), run by whoever runs the prompt (the cron tick
+     or an interactive overseer). It runs only when QUEUED plus RUNNING rows are under
+     `max_writers`:
+     1. Close owed rows: for each `DONE <sha>` row whose TASKS.md row is still open,
+        `close-tasks.sh mark --row <row> --state done`.
+     2. Pick rows with `close-tasks.sh next`, which applies the selection rule and the skips. Then
+        skip any row whose files overlap a RUNNING or QUEUED lane's owned paths, or that needs an
+        operator decision. That row becomes a `_manual_` question row through `close-tasks.sh add`
+        instead.
+     3. For each picked row, write `.claude/parallel/briefs/<lane>.md` from `references/brief-template.md`
+        (owned and forbidden paths, reviewer tier by risk), then append a QUEUED queue row with a
+        "starts when" note the next tick can check.
+     4. Log one line: what was queued, and what was skipped and why.
+   - The prompt notes that a rule needing judgment (risk tier, path overlap) is why refill is a
+     model step and not a script, and that a repo may restrict refill to the interactive overseer
+     by deleting the step from its `.claude/tick.md`.
+   - **How the template runs without step 8** (sanity-check findings, decided):
+     - Run command (manual, or a cron line the operator writes; documented in runners.md, no new
+       config key): `bash scripts/runner.sh start tick-<YYYYMMDDHH> --prompt-file .claude/tick.md
+       --max-turns 80 --model <tier> --allowed-tools <list>`. `models.orch_tick` stays a step 8
+       key and is not added now.
+     - Claim: the prompt's first step is `lease.sh acquire orchestrator --holder tick --ttl 3600`.
+       When the lease is held, it logs `skipped: lease held by <holder>` and stops. Its last step
+       releases the lease. This keeps the tick from racing `loop-runner.sh --lane` or an
+       interactive orchestrator.
+     - Start a lane: `lanes.sh create <lane> --no-task-row --brief <brief>`, then start the
+       runner detached, because `claude -p` kills its own background jobs on exit:
+       `setsid nohup bash scripts/runner.sh start <lane> --cwd <lane dir> --prompt-file <brief> > .claude/parallel/runners/<lane>.out 2>&1 &`.
+       `loop-runner.sh --lane`'s create/start/land sequence is the model.
+     - Land: `merge-queue.sh land lane/<lane> --no-task-row --verdict-file .claude/parallel/land-<lane>.json`.
+       The verdict file gives `result`; the sha for `DONE <sha>` comes from the `new` field of
+       `merge-queue.sh log 1` (the verdict carries no sha).
+     - Lane identity: `--no-task-row` everywhere. `queue.md` is the only lane ledger, because a
+       lane's active TASKS row would otherwise rank first in `close-tasks.sh next`. The `row` cell
+       holds a substring of the `text` that `next` returned; `mark --row` takes it as the needle.
+     - Questions: `close-tasks.sh add --text "Question from the tick: <q> _manual_" --unless <needle>`.
+     - Reviewer: dispatched with an explicit `model`, Opus for money, rank, personal data,
+       security, migrations and public routes and Sonnet otherwise, printing `model: <tier>
+       (cap: <cap|none>)` first. The reviewer prompt carries the no-git-writes guard sentence.
+     - Caps: live lanes (RUNNING through LANDING rows) are at most `pipeline.parallel.max_writers`.
+       The tick's own runner never counts. Refill runs when QUEUED plus live lanes are under that
+       cap. Finish with `runner.sh tick --lanes-open <live lanes> --needs-operator <BLOCKED rows plus open question rows>`.
+   - `init-tick` runs before any pre-flight or lease, and finds the template relative to the
+     script (`$HERE/../skills/orchestrate-parallel-agents/references/tick-prompt.md`, with the
+     same fallbacks other scripts use). The orchestrate SKILL.md is over its byte budget, so it
+     gets no new text; the pointer goes in runners.md only.
+   - `init-tick` refuses to overwrite an existing `.claude/tick.md` or `queue.md`.
+   - Tests: `init-tick` writes both files, and refuses an existing one. The template cites only
+     subcommands that exist (`close-tasks.sh next|mark|add`, `lanes.sh create`, `runner.sh`,
+     `merge-queue.sh land`, `lease.sh`).
+   - Files: `skills/orchestrate-parallel-agents/references/tick-prompt.md`, `scripts/loop-runner.sh`,
+     `skills/orchestrate-parallel-agents/references/runners.md` ("Scheduled runs" points at the
+     template), `scripts/ci/test-parallel.sh`
+
    **What bdt's hand-built tick taught (installed 2026-12-02, bdt commit `add50f8`):**
    - `claude -p` kills its background Bash jobs on exit. Lane starts, fix rounds and landings must
      run detached through driver subcommands; a reviewer sends a fix round and the next tick reviews it.

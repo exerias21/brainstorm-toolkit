@@ -2517,6 +2517,63 @@ pr_scan "$d" --exclude-file excl.txt
 pr_check 1 'd["hits"][0]["file"]=="src/a.py" and d["scanned_files"]==1'
 ok
 
+# ── plan-cites.sh: citation check for a plan draft ───────────────────────
+
+PLAN_CITES="$PLUGIN_ROOT/scripts/plan-cites.sh"
+
+pc_run() {
+  local proj="$1"; shift
+  set +e
+  PC_OUT="$(cd "$proj" && bash "$PLAN_CITES" check "$@" 2>&1)"
+  PC_RC=$?
+  set -e
+  PC_OUT="$(printf '%s' "$PC_OUT" | tr -d '\r')"
+}
+
+pc_check() {
+  printf '%s' "$PC_OUT" > "$ROOT_TMP/pc.json"
+  bash "$PLUGIN_ROOT/scripts/py.sh" -c 'import json,sys
+d=json.load(open(sys.argv[1],encoding="utf-8"))
+assert eval(sys.argv[2]),d' "$ROOT_TMP/pc.json" "$1" || fail "plan-cites assertion failed: $PC_OUT"
+}
+
+pc_repo() {
+  local d="$ROOT_TMP/pc-$1"
+  mkdir -p "$d/src"
+  printf 'a\nb\nc\n' > "$d/src/a.py"
+  printf '# Decisions\n\n## 2026-11-15 merge queue writes refs\n' > "$d/DECISIONS.md"
+  printf '%s' "$d"
+}
+
+CASE="plan-cites: existing paths and in-range lines are clean"
+d="$(pc_repo 01)"
+printf 'Reuse `src/a.py:2` and `src/a.py:1-3`; ruled in DECISIONS.md 2026-11-15.\n' > "$d/plan.md"
+pc_run "$d" plan.md
+assert_rc "$PC_RC" 0
+pc_check 'd["checked"]==3 and not d["missing"] and not d["bad_line"] and not d["bad_decision"]'
+ok
+
+CASE="plan-cites: a missing path, an out-of-range line and an unknown decision date are reported"
+d="$(pc_repo 02)"
+printf 'See `src/b.py`.\nGuard at `src/a.py:9`.\nPer the decision log 2026-01-01.\n' > "$d/plan.md"
+pc_run "$d" plan.md
+assert_rc "$PC_RC" 0
+pc_check 'd["missing"]==[{"ref":"src/b.py","plan_line":1}] and d["bad_line"][0]["lines"]==3 and d["bad_decision"]==[{"date":"2026-01-01","plan_line":3}]'
+ok
+
+CASE="plan-cites: placeholders, globs, URLs and unknown bare names are skipped"
+d="$(pc_repo 03)"
+printf '`<path>` `src/*.py` `https://x.y/z` `models.py:4` `--flag`\n' > "$d/plan.md"
+pc_run "$d" plan.md
+pc_check 'd["checked"]==0'
+ok
+
+CASE="plan-cites: no plan file is a usage error"
+d="$(pc_repo 04)"
+pc_run "$d" nope.md
+assert_rc "$PC_RC" 2
+ok
+
 # ── migrate-project-json.sh: dead-key renames, value-preserving ──────────
 MIGRATE="$PLUGIN_ROOT/scripts/migrate-project-json.sh"
 

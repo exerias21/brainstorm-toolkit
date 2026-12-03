@@ -2124,6 +2124,49 @@ expect_rc "$RC" 2 "$OUT"
 printf '%s' "$OUT" | grep -q 'loop-cron.log' && fail "a line was printed despite the dead entry"
 ok
 
+CASE="loop-runner init-tick: writes .claude/tick.md and .claude/parallel/queue.md (with the table header) and touches nothing else"
+IT="$(loop_repo loop13 "$LOOP_CFG")"
+run bash -c "cd '$IT' && bash '$LOOP' init-tick"
+expect_rc "$RC" 0 "$OUT"
+[ -s "$IT/.claude/tick.md" ] || fail "no tick.md"
+cmp -s "$IT/.claude/tick.md" "$PLUGIN_ROOT/skills/orchestrate-parallel-agents/references/tick-prompt.md" || fail "tick.md is not a copy of the template"
+head -n 1 "$IT/.claude/parallel/queue.md" | grep -Eq '^\| lane \| row \| state \| starts when \| reviewer \| notes \|$' || fail "queue.md header: $(cat "$IT/.claude/parallel/queue.md")"
+grep -q '^```' "$IT/.claude/parallel/queue.md" && fail "queue.md kept the fence"
+[ ! -e "$IT/.claude/parallel/leases.tsv" ] || fail "init-tick took a lease"
+ok
+
+CASE="loop-runner init-tick: refuses (exit 1, nothing written) when tick.md or queue.md already exists"
+IT="$(loop_repo loop14 "$LOOP_CFG")"
+printf 'mine
+' > "$IT/.claude/tick.md"
+run bash -c "cd '$IT' && bash '$LOOP' init-tick"
+expect_rc "$RC" 1 "$OUT"
+printf '%s' "$OUT" | grep -q 'already exists' || fail "no reason: $OUT"
+[ "$(cat "$IT/.claude/tick.md")" = "mine" ] || fail "tick.md was overwritten"
+[ ! -e "$IT/.claude/parallel/queue.md" ] || fail "queue.md written despite the refusal"
+rm -f "$IT/.claude/tick.md"; mkdir -p "$IT/.claude/parallel"; printf 'q
+' > "$IT/.claude/parallel/queue.md"
+run bash -c "cd '$IT' && bash '$LOOP' init-tick"
+expect_rc "$RC" 1 "$OUT"
+[ ! -e "$IT/.claude/tick.md" ] || fail "tick.md written despite the refusal"
+[ "$(cat "$IT/.claude/parallel/queue.md")" = "q" ] || fail "queue.md was overwritten"
+ok
+
+CASE="tick-prompt template: every close-tasks.sh, lanes.sh, merge-queue.sh, lease.sh and runner.sh subcommand it cites appears in that script's usage"
+TICKT="$PLUGIN_ROOT/skills/orchestrate-parallel-agents/references/tick-prompt.md"
+for sub in "close-tasks.sh next" "close-tasks.sh mark" "close-tasks.sh add" "lanes.sh create" "merge-queue.sh land" "lease.sh acquire" "lease.sh release" "runner.sh start" "runner.sh resume" "runner.sh status" "runner.sh tick"; do
+  grep -q "scripts/$sub" "$TICKT" || fail "template does not cite $sub"
+  script="${sub% *}"; word="${sub#* }"
+  run bash "$PLUGIN_ROOT/scripts/$script"
+  printf '%s' "$OUT" | grep -Eq "$script $word( |\$)" || fail "$script usage has no '$word': $OUT"
+done
+grep -o 'scripts/[a-z-]*\.sh [a-z-]*' "$TICKT" | sort -u | while read -r p w; do
+  script="${p#scripts/}"
+  case "$script" in close-tasks.sh|lanes.sh|merge-queue.sh|lease.sh|runner.sh|loop-runner.sh) ;; *) echo "unexpected script $script" >&2; exit 1 ;; esac
+  [ -f "$PLUGIN_ROOT/$p" ] || { echo "missing $p" >&2; exit 1; }
+done || fail "the template cites a script that does not exist"
+ok
+
 # loop_doctor <repo> <state> [ENV=VALUE...]: lanes.sh doctor against its own state dir.
 loop_doctor() {
   local r="$1" st="$2"; shift 2

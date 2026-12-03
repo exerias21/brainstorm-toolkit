@@ -314,6 +314,13 @@ while it starts or lands lanes, so a cron run exits 0 instead of racing it. Chec
 `lanes.sh doctor` (the `loop` line) and the `Loop:` line of `/sdlc-status`. Config, failure counts
 and the morning review: `docs/LOOP-HYGIENE.md` in the plugin repo.
 
+A model-driven orchestrator tick (look, review, land, start the next lane, refill the queue) has a
+prompt template, `references/tick-prompt.md`. `bash scripts/loop-runner.sh init-tick` copies it to
+`.claude/tick.md` and writes an empty `.claude/parallel/queue.md`; it refuses when either exists.
+Edit the copy for your repo, then run it by hand or from a cron line you write:
+`bash scripts/runner.sh start tick-<YYYYMMDDHH> --prompt-file .claude/tick.md --max-turns 80 --model M --allowed-tools <list>`.
+The tick takes the `orchestrator` lease first and stands aside when it is held.
+
 ## Exit codes
 
 0 ok · 1 the call failed or returned an error (see `last-stderr.txt`) · 2 usage · 3 denials

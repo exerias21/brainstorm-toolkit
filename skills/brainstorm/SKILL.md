@@ -236,12 +236,19 @@ credential, a manual verification) — `/sdlc`'s scope gate and `close-tasks.sh`
 skip a `_manual_` row rather than trying to execute it. If `TASKS.md` doesn't exist, create it
 from `templates/TASKS.md.template` (or with minimal sections).
 
+**Before the plan is final, read `skills/brainstorm/templates/step-6-checks.md` now** and run
+it: the citation check on the draft, and the rows in `TASKS.md` that predate the plan.
+
 ### Step 6.5: Multi-agent Vet (mode-gated)
 
 **Off unless a vet mode is explicitly requested** (`--vet`, or the user asking for a review
 pass). Resolve that first — when no mode is set, go straight to Step 7 and do not open the
 template. When a mode *is* set, **read `skills/brainstorm/templates/vet-modes.md` now** and run
 it; it carries the modes, their agent prompts, the merge rule and the post-vet hand-back.
+
+**Exception:** when acceptance is a match against an existing system (parity, shadow,
+reconciliation), offer the vet once, recommending yes: such a check often reads the old answer.
+
 ### Step 7: Validate the Plan
 
 Spawn a dedicated **validation agent** (via the Agent tool) to read the saved plan with fresh
@@ -281,19 +288,18 @@ copies — **do NOT route it through this consumer repo's `/sdlc`.** Those edits
 belong in the **canonical brainstorm-toolkit repo**, then get re-installed.
 Suppress the auto-pipeline sentinel and emit instead:
 `Next: file this upstream in the brainstorm-toolkit repo (these are vendored
-skill copies; editing them here diverges from canonical).` This is the
-"toolkit improving itself" case — shipping skill edits through a consumer's
-pipeline is exactly the mis-route to avoid. (Authoring a *new app feature*
+skill copies; editing them here diverges from canonical).` (A *new app feature*
 proceeds normally below.)
+
+**Then — does an orchestrator run this repo's work?** When `pipeline.handoff.route` is `"queue"`,
+or `"auto"` (the default) and `.claude/parallel/queue.md` exists, **read
+`skills/brainstorm/templates/step-8-queue.md` now** and run it instead of the `/sdlc` hand-off.
 
 **Otherwise the next command is `/sdlc`** — it runs the full pipeline and hands back
 validated changes with **no git writes**, so it is safe to take without asking.
 
-**Read `skills/brainstorm/templates/step-8-handoff.md` now** and run it: it carries the
-`.claude/.next-action` sentinel for `/sdlc <plan>` (dedup'd by cmd, skipped only on "save for
-later"), the Stop-hook and no-hook fallbacks, and the three continue options (offer
-`/plan-html` if installed, continue into `/sdlc`, or save for later). Proceed to delivery when the plan has
-clear steps and acceptance criteria; pause for review when it is exploratory.
+**Read `skills/brainstorm/templates/step-8-handoff.md` now** and run it: the next-action
+sentinel for `/sdlc <plan>` and the continue options.
 
 ## Tone and Style
 

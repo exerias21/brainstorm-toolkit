@@ -17,6 +17,8 @@ implementation follows the repo instead of reinventing it:
 - Reuse: <existing module/helper/type> for <purpose> — `path`
 - New (justified): <thing>, because <no existing pattern fits>
 - Doc drift: <AGENTS.md/CLAUDE.md says X but the code does Y>   (omit if none)
+- Gotchas: <GOTCHAS.md entry titles that apply to these files>, or `none apply` (required; say
+  which file you checked when there is no GOTCHAS.md)
 
 ### Premises
 The facts this plan rests on, one bullet each, with `path:line` or a command and its result.
@@ -26,6 +28,10 @@ Omit when empty.
 ### Baseline & exit measurement
 What is measured before work starts and what says it is done: the backticked command, today's
 number, then the exit number. Omit when empty.
+For each check, name the wrong result it would catch: "fails if <the thing> is wrong because
+<why>". When acceptance is a match against an existing system, answer two questions in the
+bullet: could this check pass while the thing it checks is wrong, and is any input to the
+comparison derived from the old system's own answer? A comparison fed by the answer cannot fail.
 
 ### Pins and forward behaviour
 Omit when empty.
@@ -38,6 +44,7 @@ Numbered list of concrete steps, each with:
 - Which files to create/modify, as a step-level `Files: \`path\`, \`path\`` line —
   `close-tasks.sh waves` reads it to tell which rows can run in parallel
 - Key patterns to follow (reference existing code from the block above)
+- `Effort: S|M|L` (required on every step; Step 7.5 sizes the plan from these)
 
 Optional: group steps under `#### Phase N — <title>` headings when there are more than
 ~6 steps, or a real ordering dependency (phase 2 can't start until phase 1 lands). A flat
