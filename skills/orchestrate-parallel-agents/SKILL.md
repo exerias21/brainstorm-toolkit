@@ -28,7 +28,7 @@ relevant ones into every brief. This skill carries none of them.
 ## 1. When not to parallelise
 
 Check this first. Parallel work costs more tokens (each agent pays for its own context;
-multi-agent work runs several times the cost of one agent) and moves the bottleneck to the
+several times one agent's cost) and moves the bottleneck to the
 one human who reviews everything. Do **not** parallelise when:
 
 - **One writer is enough.** The change is small, or one linear agent finishes it in a sitting.
@@ -38,8 +38,7 @@ one human who reviews everything. Do **not** parallelise when:
 - **The pieces would touch the same files.** If `waves` (below) cannot put them in separate
   lanes, run them in sequence.
 - **Nobody can review the output.** Writers beyond what the human can review only grow a queue.
-- **It is read-only work.** Research, review and measurement need no lanes, no worktrees and
-  no queue.
+- **It is read-only work.** Research, review and measurement need no lanes or queue.
 
 If any of these hold, say so in one line and route the work by its shape:
 
@@ -108,7 +107,7 @@ sets `models.*`; the defaults above apply when it does not.
 | Writes code, longer than a sitting or must outlive this session | managed headless runner, `scripts/runner.sh` | a lane from `scripts/lanes.sh create` |
 | Read-only | background subagent, no isolation | shared folder |
 
-Agent teams are out: they add live chatter and token cost, not isolation. So are hand-kept
+Agent teams are out: they add chatter and token cost, not isolation. So are hand-kept
 runner terminals: use `runner.sh`.
 
 A background subagent's permission prompts surface in your session; a headless runner has
@@ -116,8 +115,8 @@ nobody to ask. Read `references/runners.md` before starting the first runner of 
 
 **Prefer `lanes.sh create` for every writer.** It bases the lane on the main worktree's HEAD
 and prints that sha (`base=`). The harness's `isolation: "worktree"` picks its own base, and
-in one measured case it handed a subagent a worktree 517 commits behind the current branch
-tip, so everything the agent did was wasted. If you do use `isolation: "worktree"`, put the
+in one measured case it handed a subagent a worktree 517 commits behind the branch
+tip, so all its work was wasted. If you do use `isolation: "worktree"`, put the
 expected tip sha in the brief (the template has a slot) and make the agent's first step
 `git log --oneline -1`, stopping with `blocked` unless it matches.
 
@@ -128,15 +127,15 @@ bash scripts/lanes.sh create <name>          # branch lane/<name>, sibling workt
 # -> lane=<name> branch=lane/<name> base=<sha> path=<dir>
 ```
 
-A new worktree holds tracked files only, so `create` copies `.worktreeinclude` entries, runs `pipeline.parallel.lane_setup` there (exit 3 if it fails; the
-lane is kept), and adds an active TASKS.md row (skip: `--no-task-row`, `pipeline.tasks.lane_rows`). **Read `references/lanes-and-hooks.md`** before a project's first
-lane: what to list, why dependency folders are built and never copied, and why these checkouts
-run with project git hooks off. A test that needs a gitignored input only the main folder has
-is a project fix: name it in your report and never count it against a lane.
+A new worktree holds only tracked files; `create` copies `.worktreeinclude` entries, runs `pipeline.parallel.lane_setup` there (exit 3 on failure; lane kept), and adds an active TASKS.md row (skip: `--no-task-row`, `pipeline.tasks.lane_rows`). **Read `references/lanes-and-hooks.md`** before a project's first
+lane: what to list, why dependency folders are built, never copied, and why these checkouts
+run with git hooks off. A test that needs a gitignored input only the main folder has
+is a project fix: report it; never count it against a lane.
 
-Then take any lease the lane needs (section 8) and write its brief. All four scripts keep their
-state in `.claude/parallel/` of the main worktree; make sure the project gitignores it before
-the first lane.
+Before the first lane, with no `pipeline.parallel` key set, print `parallel setup never ran: run bash scripts/lanes.sh doctor, or /repo-onboarding --parallel`, then continue.
+
+Then take any lease (section 8) and write the brief. The scripts keep state in
+the main worktree's `.claude/parallel/`; gitignore it.
 
 ## 6. Brief every writer
 

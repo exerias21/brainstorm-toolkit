@@ -201,6 +201,7 @@ writing nothing is a failed onboarding, not a cautious one:
    .claude/.next-action
    .claude/.auto-continue-hops
    .claude/.stop-gate-hops
+   .claude/parallel/
    ACTION_ITEMS.md
    .claude/project.json   # if selected
    TASKS.md               # if selected
@@ -241,9 +242,16 @@ After the project.json bootstrap, ask the user:
      pattern set in `examples/GOTCHAS.md.example` "Secret Patterns
      (recommended for hooks)".
 
+### Step 5.6 — Parallel-agent setup (opt-in)
+
+Runs only when Step 3's parallel answer was yes, or `--parallel` was passed (alone, it skips
+Steps 1-5 and runs just this step), and `scripts/lanes.sh` resolves. Otherwise skip it silently.
+**Read `skills/repo-onboarding/references/parallel-setup.md` now.**
+
 ### Step 6 — Report
 
 Report what was written and suggest next steps:
+   - When Step 5.6 was declined or skipped as headless: "Set up parallel agents later with `/repo-onboarding --parallel`."
    - "Run the configured `test.unit` command (or `/test-check` if installed) to see which steps run."
    - "Start a new feature with `/brainstorm [topic]` or `/task <description>`."
    - "See current work queue with `/sdlc-status`."

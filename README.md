@@ -10,6 +10,35 @@ Most AI-agent task systems bolt on heavyweight task databases, multi-agent orche
 - **Markdown-native contracts.** `AGENTS.md`, `TASKS.md`, `GOTCHAS.md` and `.claude/project.json`. Claude Code, GitHub Copilot, Cursor and friends all read the same files.
 - **No central registry**, no dual persistence, no ralph-loop autonomous runners by default. `/sdlc` is the heaviest thing in here and it's still one file plus the templates for the stages a given run actually reaches. (Unattended looping exists but is strictly opt-in: `scripts/loop-runner.sh` only runs when you invoke it, and self-advancing requires setting `pipeline.loop.auto_continue: true`, which is off out of the box and never chains a `confirm` action.)
 
+## Quick setup
+
+Five steps from nothing to a first validated change. Details for each are further down.
+
+1. **Install** (pick one; [Install](#install) has the trade-offs):
+   ```bash
+   # Claude Code plugin
+   /plugin marketplace add exerias21/brainstorm-toolkit
+   /plugin install brainstorm-toolkit
+
+   # or file-based, for Copilot / Codex / all three
+   git clone https://github.com/exerias21/brainstorm-toolkit.git ~/brainstorm-toolkit
+   bash ~/brainstorm-toolkit/setup.sh --target . --tools both
+   ```
+   Add the six opt-in skills with `/plugin install brainstorm-toolkit-extras` or `--extras`.
+2. **Onboard the repo once:** run `/repo-onboarding`. It scans the code, asks what detection
+   can't decide (models, review stage, what git ignores), and writes `AGENTS.md`, `TASKS.md`,
+   `.claude/project.json` and `GOTCHAS.md`. Every `project.json` key is optional.
+3. **Plan, then build in a fresh session:** `/brainstorm <idea>` writes a plan and tagged
+   `TASKS.md` rows; start a new session and run `/sdlc <plan>`. It hands back a validated
+   working tree and never commits. For a small, bounded change use `/task <description>`.
+4. **Check where things stand:** `/sdlc-status` shows the queue, the active task and any
+   stalled run.
+5. **Optional, parallel agents (Claude Code):** run `/repo-onboarding --parallel` once. It asks
+   about `pipeline.parallel.*` (`lane_setup`, `fast_test_command`, `gate_command`,
+   `runner.allowed_tools`), writes `.worktreeinclude` and gitignores `.claude/parallel/`, then
+   proves the setup with `bash scripts/lanes.sh doctor` in a throwaway lane. Then run
+   `/orchestrate-parallel-agents`. Its `references/lanes-and-hooks.md` explains each setting.
+
 ## Skills
 
 | Skill | Applies to | Use for |
@@ -429,9 +458,10 @@ by a live-data check. Total cost: ~240k tokens across 3 passes, each 1–6 minut
 - **`scripts/close-tasks.sh`:** the one place that flips a `TASKS.md` row from open to done (`close`), reports/fixes bidirectional drift against pipeline envelopes (`reconcile`), looks up every row tagged to a plan (`rows --plan <key>`, read-only — the lookup `/sdlc` Stage 0 uses instead of a hand-grep), and — read-only, no flags that write — exports the whole work state (`TASKS.md` rows joined to envelopes, plus `plans/*.md` with no row referencing them) as one JSON object (`board`), and groups the open rows into a `now` wave and a `next` wave by lane — parallel by default, ordered by plan phase and `_after:` / `_conflicts:` / `_lane:` tags, with a warning when a ready row's files are dirty in another git worktree (`waves`, read-only; `--write ACTION_ITEMS.md` renders the file), and — the only writer of those row tags — adds or removes one `_after:` / `_conflicts:` / `_lane:` tag on exactly one open row (`tag --row <needle> --add|--remove <tag>`; trailer only, never the checkbox, idempotent). See `docs/BOARD-JSON.md`.
 - **`scripts/loop-runner.sh`:** batch-handoff queue runner for long backlogs. Drives `/sdlc --queue` in a **fresh headless process every `pipeline.loop.batch_size` completed items**, so context resets at a clean item boundary instead of growing all run. Batch size resolves `--queue X` flag > `pipeline.loop.batch_size` > `pipeline.loop.max_items` > 5. See `docs/LOOP-HYGIENE.md`.
 - **`scripts/lanes.sh`:** one git worktree and branch per writing agent. `create <name>` (branch `lane/<name>` based on the main worktree's HEAD, printed as `base=`; sibling worktree; copies the files `.worktreeinclude` lists, then runs `pipeline.parallel.lane_setup` there, e.g. a `uv sync` or `npm ci`), `setup <dir>`, `list`, `sync <name>` (rebase early; on conflict it aborts and names the files), `remove <name>` (refuses a lane with unlanded commits or uncommitted files unless `--force`). Covered by `scripts/ci/test-parallel.sh`.
+  `doctor [--keep] [--threshold-min N]` proves a repo is ready before the first real lane: it opens a throwaway lane, runs `lane_setup`, times the lane test command, checks the runner allowlist, lists commit hooks without running them and suggests lease names, then removes the lane. One `doctor: <check> ok|warn|fail|skip` line per check, ending `doctor-complete: fail=<n> warn=<n>` (exit 1 on any `fail`).
 - **`scripts/lease.sh`:** expiring leases for what a worktree cannot isolate (a shared database, ports, cron windows, the CPU-heavy gate): `acquire` (all-or-nothing over several resources) / `renew` / `release` / `sweep` / `list`, a flat file plus a `mkdir` lock under `.claude/parallel/`. Covered by `scripts/ci/test-parallel.sh`.
 - **`scripts/merge-queue.sh`:** the one opt-in script that writes git refs (DECISIONS.md 2026-11-15). `land <lane-branch>` rebases the lane in a throwaway checkout, runs the full test command (`--test-cmd` > `pipeline.parallel.gate_command` > `test.unit`, refusing when none is set), and fast-forwards the target only by `git update-ref <ref> <new> <old>`. Uncommitted work in the target's folder blocks only when it sits on a path the lane changes (exit 6, paths named); after landing only the lane's paths are moved forward there. Never pushes; refuses on conflict and names the files. Serial through the `merge-queue` lease. Covered by `scripts/ci/test-parallel.sh` (success, target moved, conflict, failing tests).
-- **`scripts/runner.sh`:** managed headless runners: `start` / `resume` / `rotate` / `status` a named `claude -p --output-format json` worker, storing its `session_id` and resuming it per task. Rotates to a fresh session with a hand-off note when the last turn's context passes `--rotate-at` (default 350k). Requires an explicit `--allowed-tools`; permission denials exit 3 for the orchestrator to take to a human (do not pipe it, or the 3 is lost). `--task <id>` tags each call with its work item and `report [--json]` totals calls, cost, context and denials by runner and by task from the `events.jsonl` files. State in `.claude/parallel/runners/<name>/`. Covered by `scripts/ci/test-parallel.sh` with a fake `claude`.
+- **`scripts/runner.sh`:** managed headless runners: `start` / `resume` / `rotate` / `status` a named `claude -p --output-format json` worker, storing its `session_id` and resuming it per task. Rotates to a fresh session with a hand-off note when the last turn's context passes `--rotate-at` (default 350k). Requires an explicit `--allowed-tools`; permission denials exit 3 for the orchestrator to take to a human (do not pipe it, or the 3 is lost). `--task <id>` tags each call with its work item and `report [--json]` totals calls, cost, context and denials by runner and by task from the `events.jsonl` files. `check-allowlist [LIST]` checks an allowlist (the configured one by default) without calling claude: exit 0 clean, 2 when a pattern can never match. State in `.claude/parallel/runners/<name>/`. Covered by `scripts/ci/test-parallel.sh` with a fake `claude`.
 - **`scripts/hooks/next-action.sh`:** the Stop hook behind the `.next-action` seam. Reads the sentinel once, prints `Next: <command>`, deletes it. With `pipeline.loop.auto_continue: true` it instead **executes** a single non-`confirm` entry (`decision: block`), bounded by `pipeline.loop.max_hops`. See `docs/SEAM.md`.
 - **`scripts/sync-global.sh`:** shell installer for machines without the plugin route (see *Install → Option C*). Copies every skill and agent into `~/.claude/`, installs a runtime root at `~/.claude/brainstorm-toolkit/` (scripts, templates, `INSTALL.json`) and merges every hook from `hooks/hooks.json` into `settings.json` with absolute paths. `--dry-run` previews, `--status` reports, `--uninstall` reverses. Copies rather than symlinks, so re-run it after each `git pull`.
 - **`scripts/hooks/reseed-context.sh`:** installed as a Claude `SessionStart` hook (matcher `compact|clear`) and a Codex `PostCompact` hook. After a compaction or clear it re-points the orchestrator at the loop's durable on-disk state (pipeline envelope + sentinel), so auto-compaction stays lossless for a long `--queue` run.

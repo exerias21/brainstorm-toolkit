@@ -1697,5 +1697,199 @@ expect_rc "$RC" 0 "$OUT"
 grep -q '^- \[~\] lane: rb ' "$RW/TASKS.md" || fail "--no-task-row still ticked: $(cat "$RW/TASKS.md")"
 ok
 
+# ── runner.sh check-allowlist ───────────────────────────────────────────────
+export PARALLEL_STATE_DIR="$ROOT_TMP/state-ca"
+CA="$(new_repo ca)"
+mkdir -p "$CA/.claude"
+
+CASE="check-allowlist: a clean list exits 0 and a never-matching pattern exits 2 with today's message"
+run bash -c "cd '$CA' && bash '$RUNNER' check-allowlist 'Read,Bash(git status:*)'"
+expect_rc "$RC" 0 "$OUT"
+run bash -c "cd '$CA' && bash '$RUNNER' check-allowlist 'Read,Bash(tools/:*)'"
+expect_rc "$RC" 2 "$OUT"
+printf '%s' "$OUT" | grep -q "allowlist entries that can never match" || fail "message changed: $OUT"
+printf '%s' "$OUT" | grep -q 'Bash(tools/:\*)' || fail "the pattern is not named: $OUT"
+ok
+
+CASE="check-allowlist: no argument reads the configured allowed_tools; nothing configured exits 0; no state written"
+run env -u CLAUDE_PROJECT_DIR bash -c "cd '$CA' && bash '$RUNNER' check-allowlist"
+expect_rc "$RC" 0 "$OUT"
+printf '{"pipeline":{"parallel":{"runner":{"allowed_tools":["Read","Bash(tools/:*)"]}}}}\n' > "$CA/.claude/project.json"
+run env -u CLAUDE_PROJECT_DIR bash -c "cd '$CA' && bash '$RUNNER' check-allowlist"
+expect_rc "$RC" 2 "$OUT"
+printf '{"pipeline":{"parallel":{"runner":{"allowed_tools":"Read,Bash(git log:*)"}}}}\n' > "$CA/.claude/project.json"
+run env -u CLAUDE_PROJECT_DIR bash -c "cd '$CA' && bash '$RUNNER' check-allowlist"
+expect_rc "$RC" 0 "$OUT"
+[ ! -e "$PARALLEL_STATE_DIR/runners" ] || fail "check-allowlist wrote runner state"
+ok
+
+# ── lanes.sh doctor ─────────────────────────────────────────────────────────
+export PARALLEL_STATE_DIR="$ROOT_TMP/state-doctor"
+# doc_repo <name> <project.json body>: a repo whose project.json is the body.
+doc_repo() {
+  local d; d="$(new_repo "$1")"
+  mkdir -p "$d/.claude"; printf '%s\n' "$2" > "$d/.claude/project.json"
+  printf '%s' "$d"
+}
+doc_leftovers() {  # fails when doctor left a lane, branch, worktree, TASKS row or event
+  git -C "$1" show-ref --verify --quiet refs/heads/lane/onboard-trial && fail "branch left behind"
+  [ "$(git -C "$1" worktree list | wc -l)" -eq 1 ] || fail "worktree left behind: $(git -C "$1" worktree list)"
+  [ ! -e "$1.lanes/onboard-trial" ] || fail "lane folder left behind"
+  [ ! -f "$1/TASKS.md" ] || ! grep -q onboard-trial "$1/TASKS.md" || fail "TASKS.md row left behind"
+  [ ! -e "$PARALLEL_STATE_DIR/events.v1.jsonl" ] || fail "doctor wrote an event"
+  return 0
+}
+
+CASE="doctor: a repo that passes every check exits 0, one line per check, a closing count, nothing left behind"
+D1="$(doc_repo dr1 '{"test":{"unit":"true"},"pipeline":{"parallel":{"lane_setup":"echo built","runner":{"allowed_tools":["Read","Bash(git status:*)"]}}}}')"
+printf '# T\n\n## Active / Pending\n\n- [ ] existing\n' > "$D1/TASKS.md"; git -C "$D1" add TASKS.md; git -C "$D1" commit -q -m tasks
+run bash -c "cd '$D1' && bash '$LANES' doctor"
+expect_rc "$RC" 0 "$OUT"
+for c in worktree-create setup tests allowlist hooks leases; do
+  printf '%s\n' "$OUT" | grep -q "^doctor: $c " || fail "no $c line: $OUT"
+done
+printf '%s\n' "$OUT" | grep -q '^doctor: setup ok ' || fail "setup not ok: $OUT"
+printf '%s\n' "$OUT" | grep -q '^doctor: tests ok ' || fail "tests not ok: $OUT"
+printf '%s\n' "$OUT" | tail -n 1 | grep -qx 'doctor-complete: fail=0 warn=0' || fail "closing line: $OUT"
+[ "$(printf '%s\n' "$OUT" | grep -c '^doctor: ')" -eq 6 ] || fail "not one line per check: $OUT"
+doc_leftovers "$D1"
+ok
+
+CASE="doctor: a plain create writes an event, so the no-event assertions above and below prove the switch"
+run bash -c "cd '$D1' && bash '$LANES' create ev-control --no-setup --no-task-row"
+expect_rc "$RC" 0 "$OUT"
+[ -s "$PARALLEL_STATE_DIR/events.v1.jsonl" ] || fail "a plain create wrote no event; the no-event assertion proves nothing"
+run bash -c "cd '$D1' && bash '$LANES' remove ev-control --force"
+rm -f "$PARALLEL_STATE_DIR/events.v1.jsonl"
+ok
+
+CASE="doctor: lane_setup that always fails is retried and fails the check, exit 1"
+D2="$(doc_repo dr2 '{"pipeline":{"parallel":{"lane_setup":"exit 7","lane_setup_retries":2}}}')"
+run bash -c "cd '$D2' && bash '$LANES' doctor"
+expect_rc "$RC" 1 "$OUT"
+printf '%s\n' "$OUT" | grep -q '^doctor: setup fail .*exit 7) after 3 attempt' || fail "setup line: $OUT"
+printf '%s\n' "$OUT" | grep -q '^doctor: tests skip ' || fail "tests should skip after a failed setup: $OUT"
+printf '%s\n' "$OUT" | tail -n 1 | grep -qx 'doctor-complete: fail=1 warn=0' || fail "closing line: $OUT"
+doc_leftovers "$D2"
+ok
+
+CASE="doctor: a test command under the threshold is ok and over it warns, naming the split"
+D3="$(doc_repo dr3 '{"pipeline":{"parallel":{"fast_test_command":"sleep 2"}}}')"
+run bash -c "cd '$D3' && bash '$LANES' doctor --threshold-min 1"
+expect_rc "$RC" 0 "$OUT"
+printf '%s\n' "$OUT" | grep -q '^doctor: tests ok ' || fail "under: $OUT"
+run bash -c "cd '$D3' && bash '$LANES' doctor --threshold-min 0.01"
+expect_rc "$RC" 0 "$OUT"
+printf '%s\n' "$OUT" | grep -q '^doctor: tests warn .*gate_command' || fail "over: $OUT"
+printf '%s\n' "$OUT" | tail -n 1 | grep -qx 'doctor-complete: fail=0 warn=1' || fail "closing line: $OUT"
+doc_leftovers "$D3"
+ok
+
+CASE="doctor: a failing test command in the fresh lane fails the check; fast_test_command wins over test.unit"
+D4="$(doc_repo dr4 '{"test":{"unit":"true"},"pipeline":{"parallel":{"fast_test_command":"echo missing input >&2; exit 1"}}}')"
+run bash -c "cd '$D4' && bash '$LANES' doctor"
+expect_rc "$RC" 1 "$OUT"
+printf '%s\n' "$OUT" | grep -q '^doctor: tests fail .*missing input' || fail "tests line: $OUT"
+ok
+
+CASE="doctor: a never-matching allowlist pattern fails the allowlist check"
+D5="$(doc_repo dr5 '{"pipeline":{"parallel":{"runner":{"allowed_tools":["Read","Bash(tools/:*)"]}}}}')"
+run bash -c "cd '$D5' && bash '$LANES' doctor"
+expect_rc "$RC" 1 "$OUT"
+printf '%s\n' "$OUT" | grep -q '^doctor: allowlist fail .*Bash(tools/:\*)' || fail "allowlist line: $OUT"
+ok
+
+CASE="doctor: every hook kind is detected and none is run (each writes a marker that stays absent)"
+D6="$(doc_repo dr6 '{}')"
+mkdir -p "$D6/.husky"
+printf '#!/bin/sh\ntouch "%s/marker-husky"\n' "$ROOT_TMP" > "$D6/.husky/pre-commit"
+printf 'repos: []\n' > "$D6/.pre-commit-config.yaml"
+printf '#!/bin/sh\ntouch "%s/marker-gitprecommit"\n' "$ROOT_TMP" > "$D6/.git/hooks/pre-commit"; chmod +x "$D6/.git/hooks/pre-commit"
+printf '#!/bin/sh\ntouch "%s/marker-postcheckout"\n' "$ROOT_TMP" > "$D6/.git/hooks/post-checkout"; chmod +x "$D6/.git/hooks/post-checkout"
+printf '{"hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"touch %s/marker-settings; echo git commit"}]}]}}\n' "$ROOT_TMP" > "$D6/.claude/settings.json"
+rm -f "$ROOT_TMP"/marker-*
+run bash -c "cd '$D6' && bash '$LANES' doctor"
+expect_rc "$RC" 0 "$OUT"
+H="$(printf '%s\n' "$OUT" | grep '^doctor: hooks ')"
+for k in 'PreToolUse hook on git commit' 'pre-commit git hook' '.husky/' '.pre-commit-config.yaml'; do
+  printf '%s' "$H" | grep -qF "$k" || fail "hook kind '$k' not reported: $H"
+done
+printf '%s' "$H" | grep -q '^doctor: hooks warn ' || fail "hooks should warn: $H"
+ls "$ROOT_TMP"/marker-* >/dev/null 2>&1 && fail "a project hook ran: $(ls "$ROOT_TMP"/marker-*)"
+doc_leftovers "$D6"
+ok
+
+CASE="doctor: a sample git hook is not a commit hook; no hooks reads ok"
+D7="$(doc_repo dr7 '{}')"
+printf '#!/bin/sh\n' > "$D7/.git/hooks/pre-commit.sample"
+run bash -c "cd '$D7' && bash '$LANES' doctor"
+printf '%s\n' "$OUT" | grep -q '^doctor: hooks ok ' || fail "hooks line: $OUT"
+ok
+
+CASE="doctor: a WorktreeCreate hook is a warning on worktree-create and the hook is not run"
+D8="$(doc_repo dr8 '{}')"
+printf '{"hooks":{"WorktreeCreate":[{"hooks":[{"type":"command","command":"touch %s/marker-wtc"}]}]}}\n' "$ROOT_TMP" > "$D8/.claude/settings.json"
+rm -f "$ROOT_TMP"/marker-wtc
+run bash -c "cd '$D8' && bash '$LANES' doctor"
+expect_rc "$RC" 0 "$OUT"
+printf '%s\n' "$OUT" | grep -q '^doctor: worktree-create warn .*\.worktreeinclude' || fail "worktree-create line: $OUT"
+printf '%s\n' "$OUT" | tail -n 1 | grep -qx 'doctor-complete: fail=0 warn=1' || fail "closing line: $OUT"
+[ ! -e "$ROOT_TMP/marker-wtc" ] || fail "the WorktreeCreate hook ran"
+ok
+
+CASE="doctor: compose ports and a DATABASE_URL key become lease suggestions; an unreadable compose file skips"
+D9="$(doc_repo dr9 '{}')"
+printf 'services:\n  db:\n    image: postgres\n    ports:\n      - "5432:5432"\n      - 127.0.0.1:6379:6379 # cache\n      - "9000"\n  web:\n    ports: ["8080:80"]\n' > "$D9/docker-compose.yml"
+printf 'FOO=1\nDATABASE_URL=postgres://localhost/app\n' > "$D9/.env.example"
+run bash -c "cd '$D9' && bash '$LANES' doctor"
+expect_rc "$RC" 0 "$OUT"
+L="$(printf '%s\n' "$OUT" | grep '^doctor: leases ')"
+printf '%s' "$L" | grep -q '^doctor: leases ok .*port-5432 port-6379 database' || fail "leases line: $L"
+printf '%s' "$L" | grep -q '1 compose entries not read' || fail "the inline ports list should be reported unread: $L"
+DA="$(doc_repo dra '{}')"
+printf 'services:\n  web:\n    ports:\n      - target: 80\n        published: 8080\n' > "$DA/compose.yaml"
+run bash -c "cd '$DA' && bash '$LANES' doctor"
+printf '%s\n' "$OUT" | grep -q '^doctor: leases skip ' || fail "an unreadable compose file should skip: $OUT"
+ok
+
+CASE="doctor: a leftover trial lane with no unlanded commits is replaced; one with commits is a fail and is kept"
+DB="$(doc_repo drb '{}')"
+bash -c "cd '$DB' && bash '$LANES' create onboard-trial --no-setup --no-task-row" >/dev/null
+run bash -c "cd '$DB' && bash '$LANES' doctor"
+expect_rc "$RC" 0 "$OUT"
+printf '%s\n' "$OUT" | grep -q '^doctor: worktree-create ok ' || fail "leftover not replaced: $OUT"
+git -C "$DB" show-ref --verify --quiet refs/heads/lane/onboard-trial && fail "branch left behind"
+LT="$(cd "$DB" && bash "$LANES" create onboard-trial --no-setup --no-task-row | sed -n 's/.*path=//p')"
+lane_commit "$LT" keep.txt keep
+run bash -c "cd '$DB' && bash '$LANES' doctor"
+expect_rc "$RC" 1 "$OUT"
+printf '%s\n' "$OUT" | grep -q '^doctor: worktree-create fail .*1 commit' || fail "leftover with commits: $OUT"
+[ -f "$LT/keep.txt" ] || fail "the leftover lane's work was removed"
+run bash -c "cd '$DB' && bash '$LANES' remove onboard-trial --force"
+ok
+
+CASE="doctor: --keep leaves the trial lane in place"
+DC="$(doc_repo drc '{}')"
+run bash -c "cd '$DC' && bash '$LANES' doctor --keep"
+expect_rc "$RC" 0 "$OUT"
+git -C "$DC" show-ref --verify --quiet refs/heads/lane/onboard-trial || fail "--keep removed the lane"
+run bash -c "cd '$DC' && bash '$LANES' remove onboard-trial --force"
+ok
+
+CASE="doctor: a repo with no commits skips the lane checks and still reports the rest"
+DD="$ROOT_TMP/drd"; mkdir -p "$DD"; git -C "$DD" init -q -b main
+run bash -c "cd '$DD' && bash '$LANES' doctor"
+expect_rc "$RC" 0 "$OUT"
+printf '%s\n' "$OUT" | grep -q '^doctor: worktree-create skip .*no commits' || fail "no skip: $OUT"
+printf '%s\n' "$OUT" | grep -q '^doctor: setup skip ' || fail "setup should skip: $OUT"
+printf '%s\n' "$OUT" | grep -q '^doctor: hooks ' || fail "hooks line missing: $OUT"
+printf '%s\n' "$OUT" | tail -n 1 | grep -qx 'doctor-complete: fail=0 warn=0' || fail "closing line: $OUT"
+ok
+
+CASE="doctor: --threshold-min refuses a non-number"
+run bash -c "cd '$D1' && bash '$LANES' doctor --threshold-min soon"
+expect_rc "$RC" 2 "$OUT"
+ok
+
 echo
 echo "test-parallel.sh: all cases ok"

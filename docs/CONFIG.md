@@ -46,6 +46,14 @@ first:
 | What git should ignore | `.gitignore` entries, not a config key | `project.json`, `TASKS.md`, `plans/` |
 | Co-author trailer on suggested commits | `coauthor_trailer` | `false` |
 
+Parallel agents are a separate, opt-in step: one more question ("Will you run parallel agents or
+runners here?", default not now), or `/repo-onboarding --parallel` on an already-onboarded repo.
+It proposes `pipeline.parallel.migrations_dir`, `max_writers`, `lane_setup`, `fast_test_command`,
+`gate_command`, `review_required_paths` and `runner.allowed_tools` from what it detects, writes
+`.worktreeinclude`, runs `bash scripts/lanes.sh doctor` in a throwaway lane and fixes only toolkit
+config from its output (at most two re-runs). Headless it writes no `pipeline.parallel` key
+unless `--parallel` is passed explicitly, and then runs no trial lane.
+
 Run headless (CI, `claude -p`) and it asks nothing: it takes those defaults, writes the file
 anyway and names every assumed value in its report so each is one edit to correct.
 

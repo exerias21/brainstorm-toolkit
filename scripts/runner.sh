@@ -98,6 +98,10 @@
 #                    --json adds per-day figures (schema opa.report/1)
 #   runner.sh tick --lanes-open N --needs-operator N
 #                    (start/resume also take --lane NAME; resume, --reason R)
+#   runner.sh check-allowlist [LIST]   exit 0 when no allowlist entry can never
+#                    match, 2 naming each that cannot; LIST defaults to the
+#                    configured pipeline.parallel.runner.allowed_tools. No
+#                    claude call, no state written.
 #
 # Exit codes: 0 ok, 1 the claude call failed or returned an error, 2 usage,
 # 3 the run hit permission denials (see DENIED lines). Do not pipe runner.sh
@@ -159,6 +163,49 @@ while [ $# -gt 0 ]; do
     *) [ -z "$NAME" ] || usage; NAME="$1"; shift ;;
   esac
 done
+
+if [ -n "${CLAUDE_PROJECT_DIR:-}" ]; then PROJ="$CLAUDE_PROJECT_DIR"
+elif common="$(git rev-parse --git-common-dir 2>/dev/null)"; then PROJ="$(cd "$(dirname "$common")" && pwd)"
+else PROJ="$PWD"; fi
+
+# pipeline.parallel.runner.<key> from the project's .claude/project.json,
+# else $2. Every key is optional.
+cfg_get() {
+  "$PY" - "$PROJ/.claude/project.json" "$1" "${2:-}" <<'PYEOF'
+import json, sys
+try:
+    cfg = json.load(open(sys.argv[1], encoding="utf-8"))
+    v = cfg["pipeline"]["parallel"]["runner"][sys.argv[2]]
+except Exception:
+    v = None
+if isinstance(v, list):
+    v = ",".join(str(x) for x in v)
+elif v is True:
+    v = "1"
+print(sys.argv[3] if v is None or v == "" or v is False or isinstance(v, dict) else v)
+PYEOF
+}
+
+# A Bash(<prefix>:*) rule needs a word boundary after the prefix, so one whose
+# prefix ends in "/" matches no command: every use is denied (seen as
+# Bash(python3 research/tools/:*) refusing research/tools/build-user-guide.py).
+check_allowlist() {
+  local bad
+  bad="$(printf '%s' "$1" | grep -o 'Bash([^)]*/:\*)' || true)"
+  [ -z "$bad" ] && return 0
+  echo "runner.sh: allowlist entries that can never match (a ':*' prefix ending in '/'):" >&2
+  printf '%s\n' "$bad" | sed 's/^/  /' >&2
+  echo "  list each command exactly, e.g. Bash(node research/tools/guard.test.js), or drop the colon: Bash(node research/tools/*)" >&2
+  return 2
+}
+
+if [ "$SUB" = "check-allowlist" ]; then
+  # The positional argument (NAME above) is the list to check; none means the configured one.
+  LIST="$NAME"
+  [ -n "$LIST" ] || LIST="$(cfg_get allowed_tools)"
+  check_allowlist "$LIST" || exit 2
+  exit 0
+fi
 
 if [ "$SUB" = "status" ]; then
   [ -d "$STATE/runners" ] || exit 0
@@ -263,10 +310,6 @@ on_exit() {
 }
 trap on_exit EXIT
 
-if [ -n "${CLAUDE_PROJECT_DIR:-}" ]; then PROJ="$CLAUDE_PROJECT_DIR"
-elif common="$(git rev-parse --git-common-dir 2>/dev/null)"; then PROJ="$(cd "$(dirname "$common")" && pwd)"
-else PROJ="$PWD"; fi
-
 # Prints "<model> <source> <cap|none>": the configured model for a FRESH
 # session. Source is config or default; cap only ever lowers the tier.
 resolve_model() {
@@ -285,24 +328,6 @@ cap = models.get("cap") if models.get("cap") in RANK and models.get("cap") != "f
 if cap and RANK[model] > RANK[cap]:
     model, source = cap, source + "+cap"
 print(model, source, cap or "none")
-PYEOF
-}
-
-# pipeline.parallel.runner.<key> from the project's .claude/project.json,
-# else $2. Every key is optional.
-cfg_get() {
-  "$PY" - "$PROJ/.claude/project.json" "$1" "${2:-}" <<'PYEOF'
-import json, sys
-try:
-    cfg = json.load(open(sys.argv[1], encoding="utf-8"))
-    v = cfg["pipeline"]["parallel"]["runner"][sys.argv[2]]
-except Exception:
-    v = None
-if isinstance(v, list):
-    v = ",".join(str(x) for x in v)
-elif v is True:
-    v = "1"
-print(sys.argv[3] if v is None or v == "" or v is False or isinstance(v, dict) else v)
 PYEOF
 }
 
@@ -327,19 +352,6 @@ resolve_allowlist() {
   else
     printf '%s' "$base"
   fi
-}
-
-# A Bash(<prefix>:*) rule needs a word boundary after the prefix, so one whose
-# prefix ends in "/" matches no command: every use is denied (seen as
-# Bash(python3 research/tools/:*) refusing research/tools/build-user-guide.py).
-check_allowlist() {
-  local bad
-  bad="$(printf '%s' "$1" | grep -o 'Bash([^)]*/:\*)' || true)"
-  [ -z "$bad" ] && return 0
-  echo "runner.sh: allowlist entries that can never match (a ':*' prefix ending in '/'):" >&2
-  printf '%s\n' "$bad" | sed 's/^/  /' >&2
-  echo "  list each command exactly, e.g. Bash(node research/tools/guard.test.js), or drop the colon: Bash(node research/tools/*)" >&2
-  return 2
 }
 
 # Fill OPTS for this call: the resolved allowlist (validated), and on a NEW

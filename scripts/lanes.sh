@@ -117,17 +117,39 @@
 #     OR every path the lane changed already equals the lane's version on the
 #     target (a lane landed combined with other work). Lost content still refuses.
 #
+#   lanes.sh doctor [--keep] [--threshold-min N]
+#     Prove the repo is ready for lanes before the first real one. Creates a
+#     trial lane `onboard-trial` (--no-setup --no-task-row), runs lane_setup
+#     there with its retries, times the lane's test command (fast_test_command,
+#     else test.unit; `bash -c`, 10-minute cap) against N minutes (default 5),
+#     checks the runner allowlist with `runner.sh check-allowlist`, lists commit
+#     hooks without running them (.claude/settings.json PreToolUse entries that
+#     mention `git commit`, a non-sample .git/hooks/pre-commit, .husky/,
+#     .pre-commit-config.yaml), and suggests leases from compose `ports:` and a
+#     DATABASE_URL key in .env.example (line matching: it says `skip` when unsure).
+#     A WorktreeCreate hook is reported as a warning on worktree-create, because
+#     Claude Code then skips .worktreeinclude for its own worktrees. Removes the
+#     lane at the end unless --keep. One line per check:
+#       doctor: <check> ok|warn|fail|skip <detail>
+#     with check one of setup, tests, allowlist, hooks, worktree-create, leases,
+#     then `doctor-complete: fail=<n> warn=<n>`. Exit 0 with no fail, 1 with any.
+#     It never runs, edits or bypasses a project hook, and leaves no lane,
+#     branch, TASKS.md row or event behind.
+#
+# Environment: LANES_NO_EVENTS=1 makes create and remove write no lane.opened or
+# lane.closed event (doctor sets it for its trial lane).
+#
 # --target defaults to the branch checked out in the main worktree.
 set -euo pipefail
 
-usage() { sed -n '48,120p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
+usage() { sed -n '48,142p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
 
 [ $# -ge 1 ] || usage
 SUB="$1"; shift
 
 NAME=""; BASE=""; DIR=""; TARGET=""; FORCE=0; SETUP=1; OWNED=(); UNTIL=""
 SHA=""; VERDICT="accept"; NUMBER=""; REVIEWER_MODEL=""; STALE_AFTER=60
-BRIEF=""; TASK_ROW=1
+BRIEF=""; TASK_ROW=1; KEEP=0; THRESH_MIN=5
 while [ $# -gt 0 ]; do
   case "$1" in
     --base)   BASE="${2:-}"; shift 2 ;;
@@ -148,6 +170,10 @@ while [ $# -gt 0 ]; do
     --brief)  [ -n "${2:-}" ] || { echo "lanes.sh: --brief needs a path" >&2; exit 2; }
               BRIEF="$2"; shift 2 ;;
     --no-task-row) TASK_ROW=0; shift ;;
+    --keep)   KEEP=1; shift ;;
+    --threshold-min) case "${2:-}" in ''|*[!0-9.]*|.|*.*.*) echo "lanes.sh: --threshold-min needs a number of minutes" >&2; exit 2 ;; esac
+              awk -v t="$2" 'BEGIN{exit !(t > 0)}' || { echo "lanes.sh: --threshold-min must be above 0" >&2; exit 2; }
+              THRESH_MIN="$2"; shift 2 ;;
     --owned)  shift
               while [ $# -gt 0 ] && [ "${1#--}" = "$1" ]; do OWNED+=("$1"); shift; done
               [ "${#OWNED[@]}" -gt 0 ] || { echo "lanes.sh: --owned needs at least one glob" >&2; exit 2; } ;;
@@ -180,6 +206,7 @@ lane_path() {
 # Append one event (scripts/events.py). Never fails the command that did the work.
 emit_event() {
   local py
+  [ -z "${LANES_NO_EVENTS:-}" ] || return 0
   py="$(bash "$HERE/py.sh" --print 2>/dev/null)" && [ -n "$py" ] || return 0
   "$py" "$HERE/events.py" emit "$STATE" "$@" >/dev/null || true
 }
@@ -455,6 +482,243 @@ drop_reservations() {  # $1 = lane, $2 = number or empty for all. Prints each dr
   mv "$keep" "$RESERVATIONS"
 }
 
+DOCTOR_FAIL=0; DOCTOR_WARN=0
+doctor_line() {  # check status detail
+  printf 'doctor: %s %s %s\n' "$1" "$2" "$3"
+  case "$2" in fail) DOCTOR_FAIL=$((DOCTOR_FAIL + 1)) ;; warn) DOCTOR_WARN=$((DOCTOR_WARN + 1)) ;; esac
+}
+
+# A path in the form the interpreter and bash -c callers on this platform can open.
+native_path() { if command -v cygpath >/dev/null 2>&1; then cygpath -w "$1"; else printf '%s' "$1"; fi; }
+
+# A dotted path in the project's project.json ("pipeline.parallel.fast_test_command"):
+# a string, or a list joined with commas; empty when unset or not readable.
+cfg_path() {
+  local cfg="$MAIN/.claude/project.json" py
+  [ -f "$cfg" ] || return 0
+  py="$(bash "$HERE/py.sh" --print 2>/dev/null)" && [ -n "$py" ] || return 0
+  "$py" - "$cfg" "$1" <<'PYEOF' 2>/dev/null | tr -d '\r' || true
+import json, sys
+try:
+    v = json.load(open(sys.argv[1], encoding="utf-8"))
+    for k in sys.argv[2].split("."):
+        v = v[k]
+except Exception:
+    sys.exit(0)
+if isinstance(v, list):
+    v = ",".join(str(x) for x in v)
+print(v if isinstance(v, str) else "")
+PYEOF
+}
+
+# Hooks the project settings declare, read as JSON and never run: "precommit" for a
+# PreToolUse entry mentioning `git commit`, "worktreecreate" for a WorktreeCreate hook.
+settings_hooks() {
+  local py f
+  py="$(bash "$HERE/py.sh" --print 2>/dev/null)" && [ -n "$py" ] || return 0
+  for f in "$MAIN/.claude/settings.json" "$MAIN/.claude/settings.local.json"; do
+    [ -f "$f" ] || continue
+    "$py" - "$f" <<'PYEOF' 2>/dev/null | tr -d '\r' || true
+import json, sys
+try:
+    h = json.load(open(sys.argv[1], encoding="utf-8")).get("hooks") or {}
+except Exception:
+    sys.exit(0)
+if not isinstance(h, dict):
+    sys.exit(0)
+if "git commit" in json.dumps(h.get("PreToolUse") or []):
+    print("precommit")
+if h.get("WorktreeCreate"):
+    print("worktreecreate")
+PYEOF
+  done
+}
+
+# Host ports a compose file publishes ("port <n>") and entries it could not read
+# ("unsure <file>"): line matching only, no YAML parser.
+compose_ports() {
+  local f
+  for f in docker-compose.yml docker-compose.yaml compose.yml compose.yaml; do
+    [ -f "$MAIN/$f" ] || continue
+    awk -v f="$f" '
+      { gsub(/\r/, "") }
+      /^[[:space:]]*#/ { next }
+      /^[[:space:]]*ports:[[:space:]]*$/ { inp = 1; next }
+      /^[[:space:]]*ports:[[:space:]]*[^[:space:]#]/ { print "unsure " f; inp = 0; next }
+      inp {
+        if ($0 ~ /^[[:space:]]*$/) next
+        if ($0 !~ /^[[:space:]]*-[[:space:]]/) { inp = 0; next }
+        s = $0; sub(/^[[:space:]]*-[[:space:]]+/, "", s); sub(/[[:space:]]+#.*$/, "", s)
+        gsub(/["\047]/, "", s); sub(/[[:space:]]+$/, "", s)
+        if (s ~ /^([0-9.]+:)?[0-9]+:[0-9]+(\/[a-z]+)?$/) { n = split(s, a, ":"); print "port " a[n - 1]; next }
+        if (s ~ /^[0-9]+(\/[a-z]+)?$/) next
+        print "unsure " f
+      }' "$MAIN/$f"
+  done
+}
+
+# Time $2 (bash -c) in $1 from the interpreter, capped at 600 s. Prints "rc=<n>" or
+# "timeout", then the last lines of its output.
+doctor_time_cmd() {
+  local py bashabs out
+  py="$(bash "$HERE/py.sh" --print 2>/dev/null)" && [ -n "$py" ] || { echo "nopython"; return 0; }
+  bashabs="$(command -v bash)"
+  out="$(mktemp)"
+  "$py" - "$(native_path "$bashabs")" "$2" "$(native_path "$1")" "$(native_path "$out")" <<'PYEOF' 2>&1 | tr -d '\r' || true
+import subprocess, sys
+sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+bash, cmd, cwd, out = sys.argv[1:5]
+try:
+    with open(out, "wb") as fh:
+        r = subprocess.run([bash, "-c", cmd], cwd=cwd, stdout=fh, stderr=subprocess.STDOUT,
+                           encoding="utf-8", errors="replace", timeout=600)
+    print("rc=%d" % r.returncode)
+except subprocess.TimeoutExpired:
+    print("timeout")
+except Exception as e:
+    print("nopython %s" % e)
+try:
+    with open(out, encoding="utf-8", errors="replace") as fh:
+        for line in fh.read().strip().splitlines()[-3:]:
+            print(line)
+except Exception:
+    pass
+PYEOF
+  rm -f "$out"
+}
+
+doctor_main() {
+  local trial="" out rc n tcmd t0 t1 secs res last first found h p
+  local have_commit=1 can_work=1 setup_ok=0
+
+  git -C "$MAIN" rev-parse --verify --quiet HEAD >/dev/null 2>&1 || have_commit=0
+
+  # worktree-create: the trial lane; a leftover one goes first, and only when nothing is lost.
+  if [ "$have_commit" -eq 0 ]; then
+    doctor_line worktree-create skip "the repo has no commits yet, so a lane has nothing to branch from"
+    can_work=0
+  else
+    if [ -n "$(lane_path onboard-trial)" ] || git -C "$MAIN" show-ref --verify --quiet refs/heads/lane/onboard-trial; then
+      if [ -z "$TARGET" ]; then
+        doctor_line worktree-create fail "a leftover lane/onboard-trial exists and the main worktree is on a detached HEAD, so its commits cannot be checked; remove it by hand"
+        can_work=0
+      else
+        n="$(unlanded onboard-trial)"
+        if [ "$n" -ne 0 ]; then
+          doctor_line worktree-create fail "a leftover lane/onboard-trial has $n commit(s) not on $TARGET; land or remove it by hand"
+          can_work=0
+        else
+          (cd "$MAIN" && LANES_NO_EVENTS=1 bash "$HERE/lanes.sh" remove onboard-trial --force) >/dev/null 2>&1 || true
+        fi
+      fi
+    fi
+    if [ "$can_work" -eq 1 ]; then
+      set +e; out="$(cd "$MAIN" && LANES_NO_EVENTS=1 bash "$HERE/lanes.sh" create onboard-trial --no-setup --no-task-row 2>&1)"; rc=$?; set -e
+      if [ "$rc" -ne 0 ]; then
+        doctor_line worktree-create fail "lanes.sh create exited $rc: $(printf '%s' "$out" | tail -n 1 | cut -c1-160)"
+        can_work=0
+      else
+        trial="$(printf '%s\n' "$out" | tail -n 1 | sed 's/.*path=//')"
+        if settings_hooks | grep -qx worktreecreate; then
+          doctor_line worktree-create warn "lane created at $trial, but a WorktreeCreate hook is configured: it replaces Claude Code's worktree creation, so .worktreeinclude is not processed there (lanes.sh still copies it)"
+        else
+          doctor_line worktree-create ok "lane/onboard-trial created at $trial"
+        fi
+      fi
+    fi
+  fi
+
+  # setup: lane_setup with its retries, then the completion check.
+  if [ "$can_work" -eq 0 ]; then
+    doctor_line setup skip "no trial lane"
+  elif [ -z "$(setup_cmd)" ]; then
+    doctor_line setup skip "no pipeline.parallel.lane_setup configured"; setup_ok=1
+  else
+    set +e; out="$(run_setup "$trial" 2>&1)"; rc=$?; set -e
+    n="$(printf '%s\n' "$out" | grep -c '^lane setup in ' || true)"
+    if [ "$rc" -ne 0 ]; then
+      doctor_line setup fail "lane_setup failed (exit $rc) after $n attempt(s): $(printf '%s' "$out" | tail -n 1 | cut -c1-160)"
+    else
+      set +e; res="$(check_setup "$trial")"; rc=$?; set -e
+      if [ "$rc" -eq 0 ]; then doctor_line setup ok "lane_setup finished in $n attempt(s)"; setup_ok=1
+      else doctor_line setup fail "$res"; fi
+    fi
+  fi
+
+  # tests: the lane's own test command, timed.
+  first="pipeline.parallel.fast_test_command"; tcmd="$(cfg_path "$first")"
+  [ -n "$tcmd" ] || { first="test.unit"; tcmd="$(cfg_path "$first")"; }
+  if [ "$can_work" -eq 0 ]; then
+    doctor_line tests skip "no trial lane"
+  elif [ -z "$tcmd" ]; then
+    doctor_line tests skip "no pipeline.parallel.fast_test_command or test.unit configured"
+  elif [ "$setup_ok" -eq 0 ]; then
+    doctor_line tests skip "lane setup did not finish, so a test run would only repeat that failure"
+  else
+    t0="$(date +%s)"
+    res="$(doctor_time_cmd "$trial" "$tcmd")"
+    t1="$(date +%s)"; secs=$((t1 - t0))
+    last="$(printf '%s\n' "$res" | sed -n '2,$p' | tail -n 1 | cut -c1-160)"
+    case "$(printf '%s\n' "$res" | head -n 1)" in
+      rc=0)
+        if awk -v e="$secs" -v t="$THRESH_MIN" 'BEGIN{exit !(e > t * 60)}'; then
+          doctor_line tests warn "$first took ${secs}s, over the ${THRESH_MIN}-minute threshold: keep it as gate_command and name a faster subset for fast_test_command"
+        else
+          doctor_line tests ok "$first passed in ${secs}s (threshold ${THRESH_MIN} min)"
+        fi ;;
+      rc=*) doctor_line tests fail "$first exited ${res%%$'\n'*} in a fresh lane after ${secs}s: ${last:-no output}" ;;
+      timeout) doctor_line tests fail "$first did not finish in 600s, the runner's Bash limit: name a subset for fast_test_command" ;;
+      *) doctor_line tests skip "no working python interpreter to time the command (see scripts/py.sh)" ;;
+    esac
+  fi
+
+  # allowlist: one rule, one expression, in runner.sh.
+  if [ -z "$(cfg_path pipeline.parallel.runner.allowed_tools)" ]; then
+    doctor_line allowlist skip "no pipeline.parallel.runner.allowed_tools configured"
+  else
+    set +e; out="$(cd "$MAIN" && CLAUDE_PROJECT_DIR="$MAIN" bash "$HERE/runner.sh" check-allowlist 2>&1)"; rc=$?; set -e
+    if [ "$rc" -eq 0 ]; then doctor_line allowlist ok "every entry can match"
+    else doctor_line allowlist fail "can never match (a ':*' prefix ending in '/'): $(printf '%s\n' "$out" | grep '^  Bash(' | sed 's/^ *//' | tr '\n' ' ')"; fi
+  fi
+
+  # hooks: read, never run.
+  found=""
+  settings_hooks | grep -qx precommit && found="$found a PreToolUse hook on git commit in .claude/settings.json;"
+  h="$(git -C "$MAIN" rev-parse --git-path hooks/pre-commit 2>/dev/null || true)"
+  if [ -n "$h" ]; then case "$h" in /*|[A-Za-z]:*) ;; *) h="$MAIN/$h" ;; esac; fi
+  { [ -z "$h" ] || [ ! -f "$h" ]; } || found="$found a pre-commit git hook;"
+  [ ! -d "$MAIN/.husky" ] || found="$found .husky/;"
+  [ ! -f "$MAIN/.pre-commit-config.yaml" ] || found="$found .pre-commit-config.yaml;"
+  if [ -n "$found" ]; then
+    doctor_line hooks warn "commit hooks found:$found every lane commit pays for them (doctor did not run them; time one by hand where a suite runs there)"
+  else
+    doctor_line hooks ok "no commit hooks found"
+  fi
+
+  # leases: suggestions only.
+  found=""
+  out="$(compose_ports)"
+  for p in $(printf '%s\n' "$out" | sed -n 's/^port //p' | sort -un); do found="$found port-$p"; done
+  n="$(printf '%s\n' "$out" | grep -c '^unsure ' || true)"
+  if [ -f "$MAIN/.env.example" ] && grep -Eq '^[[:space:]]*(export[[:space:]]+)?[A-Za-z0-9_]*DATABASE_URL[[:space:]]*=' "$MAIN/.env.example"; then
+    found="$found database"
+  fi
+  if [ -n "$found" ]; then
+    res=""; [ "$n" -eq 0 ] || res=" ($n compose entries not read)"
+    doctor_line leases ok "suggest leases (scripts/lease.sh):$found$res"
+  elif [ "$n" -gt 0 ]; then
+    doctor_line leases skip "a compose file publishes ports in a form this check cannot read; name the ports by hand"
+  else
+    doctor_line leases ok "no published ports or DATABASE_URL found"
+  fi
+
+  # The trial lane goes unless --keep. force: setup leaves untracked files in it.
+  if [ "$can_work" -eq 1 ] && [ "$KEEP" -eq 0 ]; then
+    (cd "$MAIN" && LANES_NO_EVENTS=1 bash "$HERE/lanes.sh" remove onboard-trial --force) >/dev/null 2>&1 \
+      || doctor_line cleanup warn "could not remove the trial lane; run: bash scripts/lanes.sh remove onboard-trial --force"
+  fi
+}
+
 need_target() { [ -n "$TARGET" ] || { echo "lanes.sh: no --target and the main worktree is on a detached HEAD" >&2; exit 2; }; }
 
 case "$SUB" in
@@ -668,6 +932,11 @@ case "$SUB" in
     fi
     [ "$locked" -eq 0 ] || drop_reservations "$NAME" ""
     echo "removed: lane/$NAME"
+    ;;
+  doctor)
+    set +e; doctor_main; set -e
+    echo "doctor-complete: fail=$DOCTOR_FAIL warn=$DOCTOR_WARN"
+    [ "$DOCTOR_FAIL" -eq 0 ] || exit 1
     ;;
   -h|--help) usage ;;
   *) echo "lanes.sh: unknown subcommand $SUB" >&2; usage ;;

@@ -18,6 +18,17 @@ A new worktree holds tracked files only, so `lanes.sh create` seeds it in two st
    `"uv sync --locked --directory engine --link-mode=copy"`, `"npm --prefix portal ci"`. The
    merge queue runs the same setup in its clean checkout.
 
+## Proving the setup before the first lane (`lanes.sh doctor`)
+
+`bash scripts/lanes.sh doctor [--keep] [--threshold-min N]` opens a throwaway `onboard-trial`
+lane, runs `lane_setup` with its retries, times the lane test command (default threshold 5
+minutes), checks the runner allowlist (`bash scripts/runner.sh check-allowlist`), lists commit
+hooks and a `WorktreeCreate` hook without running them, suggests lease names for ports and
+databases, and removes the lane. It prints one `doctor: <check> ok|warn|fail|skip <detail>`
+line per check and ends `doctor-complete: fail=<n> warn=<n>` (exit 1 on any `fail`). It never
+edits a project hook. `/repo-onboarding --parallel` runs it and fills the `pipeline.parallel`
+keys from what it finds.
+
 ## Git hooks are off for checkouts
 
 `lanes.sh create`, `lanes.sh sync` and the merge queue's clean checkout run git with
