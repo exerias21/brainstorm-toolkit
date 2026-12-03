@@ -150,8 +150,9 @@ bash scripts/loop-runner.sh [--queue X] [--fresh yes|no] [--engine claude|codex]
   mirroring `AUTONOMOUS-DISCOVERY.md`); Codex uses `codex exec --ephemeral --full-auto`. Neither
   `resume`s — both would reload the full prior transcript and defeat the clean context; state is passed
   by **path** in the prompt. Extra engine flags via `LOOP_RUNNER_EXTRA` (e.g. `--max-budget-usd 5`).
-- It makes **no git commits** (sdlc hands off a validated tree) and stops if a batch makes no
-  progress (parked/blocked items are left for `/sdlc-status` to classify).
+- Batch mode makes **no git commits** (sdlc hands off a validated tree) and stops if a batch makes no
+  progress (parked/blocked items are left for `/sdlc-status` to classify). `--lane` mode commits, on its
+  own lane branch only (next section).
 
 **⚠ It launches headless agents that edit files and run Bash unattended on the current repo** — review
 the allowlist and understand the scope before running. This is the Lever-C operational tradeoff; use it
@@ -165,6 +166,38 @@ The opt-in `pipeline.stop_gate` Stop hook (`scripts/hooks/stop-gate.sh`) shares 
 shape as L9 auto-continue: it re-runs `test.unit` on every Stop while an `/sdlc` run is
 `in_progress`, but only up to `pipeline.loop.max_hops` (default 5) consecutive red runs before it
 stands down rather than looping forever on a failure the run can't self-fix.
+
+### Unattended item mode: `loop-runner.sh --lane`
+The same script, started by your own cron line, takes `TASKS.md` rows one at a time with no model
+deciding whether there is work: most hours nothing happens and nothing is paid for. It replaces
+session-only `CronCreate` ticks, which die with their session.
+
+```
+bash scripts/loop-runner.sh cron-line [--minute M]   # prints one crontab line; installs nothing
+bash scripts/loop-runner.sh --lane [--queue X] [--dry-run]
+```
+- **A run:** checks the runner allowlist (a dead entry files a `_manual_` row and exits 2), sweeps
+  landed `loop-*` lanes and a `.git/index.lock` older than 10 minutes (only where `pgrep` exists;
+  elsewhere it warns), takes the `orchestrator` lease and exits 0 if it is held, then per row
+  (`close-tasks.sh next`, at most `pipeline.loop.max_items`): mark the row `[~]`, open lane
+  `loop-<slug>-<attempt>`, start a fresh runner that runs `/sdlc` on the row, and, when it ends green,
+  land the lane with `merge-queue.sh`. It ends with one `loop.tick` event and releases the lease, also
+  when killed.
+- **Git writes:** `/sdlc` and its sub-agents still write nothing. The runner prompt allows one
+  `git restore -- TASKS.md`, `git add` and `git commit`, on the runner's own lane branch only;
+  `merge-queue.sh` stays the only script that moves the target ref and nothing here pushes. Review the
+  local commits in the morning and push them yourself.
+- **Failures:** a row that ends with no commit, a conflict or a red gate is counted in
+  `.claude/parallel/loop-failures.tsv` (`slug<TAB>count`), goes back to `[ ]` and is retried on the
+  next run; at `pipeline.loop.max_row_failures` (default 2) it is tagged `_manual_`. A held merge lease
+  or a target dirty on the lane's paths is not a failure: the lane stays and the landing is retried.
+- **Questions:** a runner that needs the operator writes `.claude/parallel/loop-questions/<slug>.md`;
+  the run turns it into one `_manual_` row.
+- **Overseer:** `pipeline.loop.overseer` names a session to send one line (landed, parked, questions,
+  next row). It reaches only a session on the same machine, and a session in a stricter permission mode
+  holds the message for approval; a failed send only logs.
+- **Liveness:** `lanes.sh doctor` has a `loop` check (warns at 3 hours without a tick, fails on a
+  `loop-runner` lease expired over an hour) and `/sdlc-status` prints a `Loop:` line.
 
 ## See also
 - `docs/SEAM.md` — the `.next-action` seam the Stop hook surfaces / the reseed hook points at.

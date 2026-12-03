@@ -242,15 +242,19 @@
     },
 
     "loop": {
-      "_comment": "Optional. Knobs for the --queue backlog loop (/sdlc --queue), the L9 auto-continue Stop hook, and the batch-handoff runner (scripts/loop-runner.sh). All optional.",
+      "_comment": "Optional. Knobs for the --queue backlog loop (/sdlc --queue), the L9 auto-continue Stop hook, and the batch-handoff runner and the unattended item mode (scripts/loop-runner.sh). All optional.",
       "max_items": 5,
-      "_max_items_comment": "Max items one /sdlc --queue invocation consumes before it stops (the [N] arg overrides). Default 5.",
+      "_max_items_comment": "Max items one /sdlc --queue invocation consumes before it stops (the [N] arg overrides), and the most rows one scripts/loop-runner.sh --lane run takes (a --queue X flag overrides). Default 5.",
       "batch_size": 5,
       "_batch_size_comment": "scripts/loop-runner.sh ONLY: items per FRESH headless process before context is reset (a clean completed-item boundary, never mid-plan). 5-10 is the useful range -- large enough to amortize the per-process baseline, small enough to cap growth. Resolves: --queue X flag > batch_size > max_items > 5. See docs/LOOP-HYGIENE.md.",
       "max_hops": 5,
       "_max_hops_comment": "Auto-continue (L9) hop budget: max self-continue chain length before the Stop hook parks. Default 5.",
       "auto_continue": false,
-      "_auto_continue_comment": "Claude/Codex only, OFF by default. When true, the Stop hook EXECUTES a single non-confirm .next-action sentinel (decision:block) instead of only printing it, so the loop self-advances. Never chains a confirm:true action; bounded by max_hops."
+      "_auto_continue_comment": "Claude/Codex only, OFF by default. When true, the Stop hook EXECUTES a single non-confirm .next-action sentinel (decision:block) instead of only printing it, so the loop self-advances. Never chains a confirm:true action; bounded by max_hops.",
+      "overseer": "",
+      "_overseer_comment": "scripts/loop-runner.sh --lane ONLY: the name of a running session to tell. When a run landed a row, parked one or added a question, it sends that session one line through a short claude -p call; a failed send only logs. Empty or absent sends nothing. Works only for a session on the same machine and in a permission mode that does not hold messages for approval. See docs/LOOP-HYGIENE.md.",
+      "max_row_failures": 2,
+      "_max_row_failures_comment": "scripts/loop-runner.sh --lane and close-tasks.sh next ONLY: failed attempts (no commit, a conflict, a red gate) after which a row is parked with _manual_ and no longer taken. Default 2. Counts live in .claude/parallel/loop-failures.tsv."
     },
 
     "action_items": {

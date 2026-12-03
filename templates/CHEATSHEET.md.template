@@ -192,6 +192,8 @@ Commands marked *(extras)* install only with `setup.sh --extras` (or the
   scripts/loop-runner.sh          same loop, but a FRESH headless process
                                   every pipeline.loop.batch_size items, so
                                   context resets at a clean item boundary
+  scripts/loop-runner.sh --lane   for cron: one lane + fresh runner + landing
+                                  per TASKS.md row (cron-line prints the entry)
 ```
 
 ---

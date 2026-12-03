@@ -300,6 +300,20 @@ each, appends them to `denials.jsonl`, and exits 3. Then:
 - **never** give the denied action to another runner or subagent to do instead. That turns a
   refusal into a workaround, and the human never sees the question.
 
+## Scheduled runs
+
+An in-session cron tick (`CronCreate`) dies when its session exits, so it cannot carry an unattended
+loop. Put `bash scripts/loop-runner.sh --lane` in the operator's own crontab instead;
+`bash scripts/loop-runner.sh cron-line` prints the line and installs nothing. Each run takes the
+`orchestrator` lease, then per `TASKS.md` row opens a lane, starts a fresh runner (`loop-<slug>-<n>`)
+that runs `/sdlc` and commits on its own lane branch, lands it with `merge-queue.sh` and removes the
+lane. Nothing is pushed.
+
+An interactive orchestrator takes the same lease (`lease.sh acquire orchestrator --holder <you>`)
+while it starts or lands lanes, so a cron run exits 0 instead of racing it. Check the loop with
+`lanes.sh doctor` (the `loop` line) and the `Loop:` line of `/sdlc-status`. Config, failure counts
+and the morning review: `docs/LOOP-HYGIENE.md` in the plugin repo.
+
 ## Exit codes
 
 0 ok · 1 the call failed or returned an error (see `last-stderr.txt`) · 2 usage · 3 denials

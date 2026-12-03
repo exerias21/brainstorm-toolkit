@@ -132,6 +132,9 @@
 #     lane at the end unless --keep. One line per check:
 #       doctor: <check> ok|warn|fail|skip <detail>
 #     with check one of setup, tests, allowlist, hooks, worktree-create, leases,
+#     loop (reads the event log and lease table: skip with no loop.tick ever recorded,
+#     warn when the last is 3 hours old or more, fail when the `orchestrator` lease is
+#     held by loop-runner and expired over an hour ago, i.e. a run died holding it),
 #     then `doctor-complete: fail=<n> warn=<n>`. Exit 0 with no fail, 1 with any.
 #     It never runs, edits or bypasses a project hook, and leaves no lane,
 #     branch, TASKS.md row or event behind.
@@ -142,7 +145,7 @@
 # --target defaults to the branch checked out in the main worktree.
 set -euo pipefail
 
-usage() { sed -n '48,142p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
+usage() { sed -n '48,145p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
 
 [ $# -ge 1 ] || usage
 SUB="$1"; shift
@@ -587,8 +590,54 @@ PYEOF
   rm -f "$out"
 }
 
+# "<status>\t<detail>" for the loop check: the newest loop.tick in <state>/events.v1.jsonl
+# and a loop-runner hold on the `orchestrator` lease in <state>/leases.tsv that expired
+# over an hour ago (the run that took it died before releasing).
+doctor_loop_state() {
+  local py now
+  py="$(bash "$HERE/py.sh" --print 2>/dev/null)" && [ -n "$py" ] || return 0
+  now="${LANES_NOW:-$(date +%s)}"
+  "$py" - "$STATE" "$now" <<'PYEOF' 2>/dev/null | tr -d '\r' || true
+import calendar, json, os, sys, time
+state, now = sys.argv[1], int(sys.argv[2])
+last = None
+try:
+    with open(os.path.join(state, "events.v1.jsonl"), encoding="utf-8", errors="replace") as f:
+        for line in f:
+            try:
+                ev = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(ev, dict) and ev.get("type") == "loop.tick":
+                last = ev.get("ts") or last
+except OSError:
+    pass
+try:
+    with open(os.path.join(state, "leases.tsv"), encoding="utf-8", errors="replace") as f:
+        for line in f:
+            p = line.rstrip("\r\n").split("\t")
+            if len(p) >= 3 and p[0] == "orchestrator" and p[1] == "loop-runner" and p[2].isdigit() and now - int(p[2]) > 3600:
+                print("fail\tthe orchestrator lease is still held by loop-runner, %d minutes after it expired: a run died without releasing it; run: bash scripts/lease.sh release orchestrator --holder loop-runner" % ((now - int(p[2])) // 60))
+                sys.exit(0)
+except OSError:
+    pass
+if not last:
+    print("skip\tno loop.tick has been recorded here; the unattended loop has not run")
+    sys.exit(0)
+try:
+    age = (now - calendar.timegm(time.strptime(last, "%Y-%m-%dT%H:%M:%SZ"))) // 60
+except ValueError:
+    print("skip\tthe last loop.tick has an unreadable timestamp")
+    sys.exit(0)
+if age >= 180:
+    print("warn\tlast loop.tick was %d minutes ago (3 hours or more): check the cron line and .claude/parallel/loop-cron.log" % age)
+else:
+    print("ok\tlast loop.tick was %d minutes ago" % max(age, 0))
+PYEOF
+}
+
 doctor_main() {
-  local trial="" out rc n tcmd t0 t1 secs res last first found h p
+  local trial="" out rc n tcmd t0 t1 secs res last first found h p loop_state
   local have_commit=1 can_work=1 setup_ok=0
 
   git -C "$MAIN" rev-parse --verify --quiet HEAD >/dev/null 2>&1 || have_commit=0
@@ -711,6 +760,13 @@ doctor_main() {
   else
     doctor_line leases ok "no published ports or DATABASE_URL found"
   fi
+
+  # loop: is the unattended loop alive? Read-only: the event log and the lease table.
+  loop_state="$(doctor_loop_state)"
+  case "${loop_state%%$'\t'*}" in
+    skip|ok|warn|fail) doctor_line loop "${loop_state%%$'\t'*}" "${loop_state#*$'\t'}" ;;
+    *) doctor_line loop skip "no working python interpreter to read the event log (see scripts/py.sh)" ;;
+  esac
 
   # The trial lane goes unless --keep. force: setup leaves untracked files in it.
   if [ "$can_work" -eq 1 ] && [ "$KEEP" -eq 0 ]; then

@@ -83,8 +83,11 @@ started no lanes.
 - Pin: `bash scripts/loop-runner.sh` with no new flag behaves exactly as today. Guarded by a
   `--dry-run` case asserting the batch command line.
 - Pin: `merge-queue.sh` stays the only script that writes the target ref. The runner commits only on
-  its lane branch, and nothing pushes.
+  its lane branch, and nothing pushes. Guarded by the two-rows `test-parallel.sh` case: the target
+  advances only by the landed lane commits, and a bare `origin` remote's refs are unchanged.
 - Pin: `/sdlc` stays write-free. The runner prompt does the commit, after `/sdlc` reports green.
+  Guarded by a `test-parallel.sh` case asserting the generated prompt file contains the literal
+  no-git-writes guard sentence (the one `stage-2-implement.md` uses) and `git restore -- TASKS.md`.
 - Forward: new keys `pipeline.loop.overseer` and `pipeline.loop.max_row_failures` (default 2).
   Phase 2 adds `models.orch_tick` (default `opus`, the operator's call) and `pipeline.loop.tick.*`.
 
@@ -106,6 +109,9 @@ started no lanes.
    `{line, text, slug, state}`, or `{}` with exit 0 when there is none.
    - Rule: Active / Pending section only; `[~]` before `[ ]`; then priority `(P0)`-`(P3)`; then
      file order.
+   - Waves gate, as queue-mode does: when `close-tasks.sh waves --gate` reports action items
+     enabled, pick only from the `now` wave, and an empty wave prints `{}` (no fallback to priority
+     order). That keeps queue-mode's behaviour intact once it cites `next`.
    - Skip `_manual_` rows, `_bug_` rows that need triage, rows whose `_after:` row is still open,
      and rows named in `.claude/parallel/loop-failures.tsv` at or past `max_row_failures`.
    - `slug` is a lane-safe name derived from the row: `[a-z0-9-]`, at most 40 characters, not
@@ -123,12 +129,14 @@ started no lanes.
    - `lease.sh acquire orchestrator --holder loop-runner --ttl 7200`; if the lease is held, record
      `loop.tick` and exit 0.
 
-   Then loop, up to `pipeline.loop.max_items` per run:
+   Then loop, up to `pipeline.loop.max_items` per run (the existing `--queue` key, default 5; its
+   comment in `project.json.example` and `docs/CONFIG.md` is widened to cover item mode):
    1. `close-tasks.sh next`; none means stop.
    2. `close-tasks.sh mark --state active` on the row in the main TASKS.md.
    3. `lanes.sh create loop-<slug>-<n> --no-task-row`. `<n>` is the attempt number from
       `loop-failures.tsv`, because `lanes.sh create` and `runner.sh start` both refuse a name that
-      already exists (`scripts/runner.sh:712`).
+      already exists (`scripts/lanes.sh` create refuses an existing branch or directory; `runner.sh
+      start` on a name with a recorded session resumes it instead of starting fresh).
    4. `runner.sh start loop-<slug>-<n> --cwd <lane> --tools Bash,Read,Edit,Write,Glob,Grep,Skill,Agent,TodoWrite --allowed-tools +Skill,Agent,Bash(git add:*),Bash(git commit:*),Bash(git restore:*) --prompt-file <generated>`.
       - The default lean tool set (`scripts/runner.sh:48-50`) loads no Skill and no Agent, so
         `/sdlc` could not run or dispatch its stages. `--allowed-tools` only approves a tool; it
@@ -148,7 +156,8 @@ started no lanes.
       - **Landed:** `close-tasks.sh mark --state done`, then `lanes.sh remove --force`. The landing
         is confirmed by the verdict file, and `--force` is needed because `/sdlc` leaves untracked
         files in the lane (`scripts/lanes.sh:914`). Clear the row's failure count.
-      - **Exit 3 (merge lease held):** `mark --state open`, no failure count; retry next run.
+      - **Exit 3 (merge lease held) or exit 6 (target folder dirty on the lane's paths):**
+        `mark --state open`, no failure count, log a warning; retry next run. The lane stays.
       - **Exit 2 (conflict), test failure, or no commit (`/sdlc` not green):** count a failure
         (below).
    6. A failure: increment the row's count in `loop-failures.tsv`, leave the lane for inspection,
@@ -167,6 +176,11 @@ started no lanes.
      - The script must still pass `test-hooks.sh` on Windows Git Bash even though cron is
        Linux/WSL only.
    - Log one line per action to stdout; cron redirects it.
+   - Temp files (generated prompt, verdict file) live under the main worktree's `.claude/parallel/`,
+     never `/tmp` (Git Bash `/tmp` is not Windows Python's), written LF-only; strip `` when reading
+     TASKS.md rows and the tsv. The prompt carries the no-git-writes guard sentence for `/sdlc` and
+     its sub-agents, with only the final add/commit/restore allowed.
+   - Any other nonzero `land` exit counts a failure.
    - Tests (`test-parallel.sh`): a fake `claude` that makes a commit in its cwd, plus a fixture
      `gate_command`, covering:
      - two rows landed;

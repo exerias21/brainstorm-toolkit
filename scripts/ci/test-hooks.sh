@@ -3104,6 +3104,172 @@ assert_rc "$CT_RC" 0
 grep -q '^- \[x\] lane: y' "$d/TASKS.md" || fail "row not ticked: $(cat "$d/TASKS.md")"
 ok
 
+# ── close-tasks.sh next / mark / tag manual: the row primitives of the unattended loop ──
+
+next_fixture() {
+  local d="$1"
+  mkdir -p "$d/plans"
+  printf '#### Phase 1\nFiles: `src/a.py`\n' > "$d/plans/p.md"
+  printf '## Active / Pending\n' > "$d/TASKS.md"
+  printf -- '- [ ] (P2) Beta thing \xe2\x80\x94 plans/p.md _plan: p_ \xc2\xb7 _phase: 1_\n' >> "$d/TASKS.md"
+  printf -- '- [ ] (P1) Alpha work\n' >> "$d/TASKS.md"
+  printf -- '- [ ] (P0) Needs a human \xe2\x80\x94 _manual_\n' >> "$d/TASKS.md"
+  printf -- '- [ ] Untriaged bug \xe2\x80\x94 _bug_\n' >> "$d/TASKS.md"
+  printf -- '- [ ] (P0) Held back \xe2\x80\x94 _after: p:1_\n' >> "$d/TASKS.md"
+  printf -- '- [~] (P3) Gamma in flight\n\n## Done\n- [x] (P0) Old \xe2\x80\x94 _completed_at: 2026-01-01_\n' >> "$d/TASKS.md"
+}
+
+CASE="close-tasks next: [~] first, then priority; skips _manual_, an untriaged _bug_ and a row behind an open _after:; text is an exact needle"
+d="$(ct_dir nx1)"
+next_fixture "$d"
+run_ct "$d" next --file TASKS.md
+assert_rc "$CT_RC" 0
+waves_check <<'PYEOF'
+assert d['slug'] == 'gamma-in-flight' and d['state'] == 'in_progress' and d['line'] == 7, d
+assert d['text'] == '(P3) Gamma in flight', d
+PYEOF
+run_ct "$d" mark --file TASKS.md --row "(P3) Gamma in flight" --state done
+assert_rc "$CT_RC" 0
+run_ct "$d" next --file TASKS.md
+waves_check <<'PYEOF'
+assert d['slug'] == 'alpha-work' and d['state'] == 'open' and d['line'] == 3, d
+PYEOF
+run_ct "$d" mark --file TASKS.md --row "(P1) Alpha work" --state done
+run_ct "$d" next --file TASKS.md
+waves_check <<'PYEOF'
+assert d['slug'] == 'beta-thing', d
+PYEOF
+run_ct "$d" mark --file TASKS.md --row "Beta thing" --state done
+run_ct "$d" next --file TASKS.md
+waves_check <<'PYEOF'
+assert d['slug'] == 'held-back', d
+PYEOF
+run_ct "$d" mark --file TASKS.md --row "(P0) Held back" --state done
+run_ct "$d" next --file TASKS.md
+assert_rc "$CT_RC" 0
+[ "$CT_OUT" = "{}" ] || fail "only skipped rows remain, want {}: $CT_OUT"
+ok
+
+CASE="close-tasks next: slugs are [a-z0-9-], at most 40 characters, and a collision gets -2"
+d="$(ct_dir nx2)"
+printf '## Active / Pending\n- [ ] (P1) Add the Widget, now! (really) %s the long tail of a very long row title\n- [ ] (P2) Same title\n- [ ] (P3) Same-title!\n' "$EM" > "$d/TASKS.md"
+run_ct "$d" next --file TASKS.md
+waves_check <<'PYEOF'
+import re
+assert re.fullmatch(r'[a-z0-9-]{1,40}', d['slug']) and not d['slug'].startswith('-'), d
+PYEOF
+run_ct "$d" mark --file TASKS.md --row "(P1) Add the Widget" --state done
+printf 'same-title\t2\n' > "$d/fails.tsv"
+run_ct "$d" next --file TASKS.md --failures fails.tsv
+waves_check <<'PYEOF'
+assert d['slug'] == 'same-title-2', d
+PYEOF
+ok
+
+CASE="close-tasks next: a row at max_row_failures in the failures file is skipped; the key in project.json moves the limit"
+d="$(ct_dir nx3)"
+next_fixture "$d"
+run_ct "$d" mark --file TASKS.md --row "(P3) Gamma in flight" --state done
+printf 'alpha-work\t2\r\nbeta-thing\t1\n' > "$d/fails.tsv"
+run_ct "$d" next --file TASKS.md --failures fails.tsv
+waves_check <<'PYEOF'
+assert d['slug'] == 'beta-thing', d
+PYEOF
+printf '{"pipeline":{"loop":{"max_row_failures":3}}}\n' > "$d/.claude/project.json"
+run_ct "$d" next --file TASKS.md --failures fails.tsv
+waves_check <<'PYEOF'
+assert d['slug'] == 'alpha-work', d
+PYEOF
+mkdir -p "$d/.claude/parallel"; printf 'alpha-work\t2\nbeta-thing\t2\n' > "$d/.claude/parallel/loop-failures.tsv"
+printf '{}\n' > "$d/.claude/project.json"
+run_ct "$d" next --file TASKS.md
+[ "$CT_OUT" = "{}" ] || fail "the default failures file beside TASKS.md was not read: $CT_OUT"
+ok
+
+CASE="close-tasks next: with action items enabled only the now wave is eligible, and an empty wave is {}"
+d="$(ct_dir nx4)"
+mkdir -p "$d/plans"
+printf '#### Phase 1\nFiles: `src/a.py`\n#### Phase 2\nFiles: `src/b.py`\n' > "$d/plans/p.md"
+printf '## Active / Pending\n' > "$d/TASKS.md"
+printf -- '- [ ] (P1) Second \xe2\x80\x94 plans/p.md _plan: p_ \xc2\xb7 _phase: 2_\n' >> "$d/TASKS.md"
+printf -- '- [ ] (P2) First \xe2\x80\x94 plans/p.md _plan: p_ \xc2\xb7 _phase: 1_\n' >> "$d/TASKS.md"
+run_ct "$d" next --file TASKS.md
+waves_check <<'PYEOF'
+assert d['slug'] == 'second', d
+PYEOF
+printf '{"pipeline":{"action_items":{"enabled":true}}}\n' > "$d/.claude/project.json"
+run_ct "$d" next --file TASKS.md
+waves_check <<'PYEOF'
+assert d['slug'] == 'first', d
+PYEOF
+run_ct "$d" mark --file TASKS.md --row "(P2) First" --state done
+run_ct "$d" next --file TASKS.md
+waves_check <<'PYEOF'
+assert d['slug'] == 'second', d
+PYEOF
+printf '## Active / Pending\n- [ ] (P1) Second \xe2\x80\x94 plans/p.md _plan: p_ \xc2\xb7 _phase: 2_\n- [ ] (P2) First \xe2\x80\x94 plans/p.md _plan: p_ \xc2\xb7 _phase: 1_ \xc2\xb7 _manual_\n' > "$d/TASKS.md"
+run_ct "$d" next --file TASKS.md
+assert_rc "$CT_RC" 0
+[ "$CT_OUT" = "{}" ] || fail "an empty now wave must print {}: $CT_OUT"
+ok
+
+CASE="close-tasks mark: open/active edit the checkbox in place; done moves the row to ## Done with a stamp; refusals write nothing"
+d="$(ct_dir mk1)"
+printf '## Active / Pending\n- [ ] (P1) Alpha work\n- [ ] (P2) Beta work\n- [ ] (P2) Beta work two\n\n## Done\n- [x] Older\n' > "$d/TASKS.md"
+run_ct "$d" mark --file TASKS.md --row "Alpha work" --state active
+assert_rc "$CT_RC" 0
+grep -qx -- '- \[~\] (P1) Alpha work' "$d/TASKS.md" || fail "active: $(cat "$d/TASKS.md")"
+run_ct "$d" mark --file TASKS.md --row "Alpha work" --state active
+assert_match "$CT_OUT" '"changed": false'
+run_ct "$d" mark --file TASKS.md --row "Alpha work" --state open
+grep -qx -- '- \[ \] (P1) Alpha work' "$d/TASKS.md" || fail "open: $(cat "$d/TASKS.md")"
+run_ct "$d" mark --file TASKS.md --row "Alpha work" --state done
+assert_rc "$CT_RC" 0
+grep -qx -- "- \[x\] (P1) Alpha work _completed_at: $(date -u +%Y-%m-%d)_" "$d/TASKS.md" || fail "done stamp: $(cat "$d/TASKS.md")"
+[ "$(grep -n 'Alpha work' "$d/TASKS.md" | cut -d: -f1)" -gt "$(grep -n '^## Done' "$d/TASKS.md" | cut -d: -f1)" ] || fail "done row not under ## Done"
+cp "$d/TASKS.md" "$d/before.md"
+run_ct "$d" mark --file TASKS.md --row "Beta work" --state active
+assert_rc "$CT_RC" 1
+assert_match "$CT_OUT" '"code": "ambiguous"'
+run_ct "$d" mark --file TASKS.md --row "Nope" --state active
+assert_rc "$CT_RC" 1
+run_ct "$d" mark --file TASKS.md --row "Alpha work" --state open
+assert_rc "$CT_RC" 1
+run_ct "$d" mark --file TASKS.md --row "Beta work two" --state bogus
+assert_rc "$CT_RC" 1
+run_ct "$d" mark --file TASKS.md --row "Beta work two"
+assert_rc "$CT_RC" 1
+cmp -s "$d/TASKS.md" "$d/before.md" || fail "a refused mark wrote"
+ok
+
+CASE="close-tasks mark: CRLF TASKS.md keeps CRLF on every line"
+d="$(ct_dir mk2)"
+printf '## Active / Pending\r\n- [ ] (P1) Alpha work\r\n- [ ] Beta\r\n\r\n## Done\r\n' > "$d/TASKS.md"
+run_ct "$d" mark --file TASKS.md --row "Alpha work" --state active
+run_ct "$d" mark --file TASKS.md --row "Beta" --state done
+assert_rc "$CT_RC" 0
+[ "$(grep -c '' "$d/TASKS.md")" -eq "$(grep -c $'\r$' "$d/TASKS.md")" ] || fail "a line lost its CR: $(od -c "$d/TASKS.md" | head -20)"
+ok
+
+CASE="close-tasks tag --add manual --evidence REASON: parks a row with _manual_ (reason not checked against a plan), idempotent, and next skips it"
+d="$(ct_dir mn1)"
+printf '## Active / Pending\n- [ ] (P1) Alpha work\n- [ ] (P2) Beta work\n' > "$d/TASKS.md"
+run_ct "$d" tag --file TASKS.md --row "Alpha work" --add manual
+assert_rc "$CT_RC" 0
+grep -q 'Alpha work .*_manual_$' "$d/TASKS.md" || fail "manual not appended: $(cat "$d/TASKS.md")"
+run_ct "$d" tag --file TASKS.md --row "Beta work" --add manual --evidence "failed twice: the runner made no commit"
+assert_rc "$CT_RC" 0
+assert_match "$CT_OUT" '"reason": "failed twice: the runner made no commit"'
+run_ct "$d" tag --file TASKS.md --row "Beta work" --add manual --evidence "again"
+assert_match "$CT_OUT" '"changed": false'
+run_ct "$d" tag --file TASKS.md --row "Alpha work" --add manual --evidence "   "
+assert_rc "$CT_RC" 1
+run_ct "$d" next --file TASKS.md
+[ "$CT_OUT" = "{}" ] || fail "a parked row must not be taken: $CT_OUT"
+run_ct "$d" tag --file TASKS.md --row "Alpha work" --remove manual
+grep -q 'Alpha work$' "$d/TASKS.md" || fail "manual not removed: $(cat "$d/TASKS.md")"
+ok
+
 # ── stage-template.sh: PostToolUse(Bash) injection of the stage template body ──
 ST_HOOK="$PLUGIN_ROOT/scripts/hooks/stage-template.sh"
 ST_PAYLOAD='{"tool_name":"Bash","tool_input":{"command":"echo ok > .claude/pipeline/demo/run.json"}}'

@@ -108,6 +108,12 @@
 #     Edits one open row's `_after:` / `_conflicts:` / `_lane:` trailer tag;
 #     see `usage` below.
 #
+#   mark --file TASKS.md --row NEEDLE --state open|active|done
+#     Sets one existing row's checkbox; `done` also moves it to ## Done.
+#
+#   next --file TASKS.md [--failures FILE]
+#     Prints the one row an unattended loop should take next, or `{}`.
+#
 # Output is always one JSON object on stdout (jq-or-python fallback, same
 # probe style as scripts/hooks/run-cost-report.sh and stop-gate.sh: prove the
 # interpreter RUNS, not merely that it resolves on PATH). This script does the
@@ -210,6 +216,24 @@ Usage:
     on refusal prints `{error, code}` and exits 1. --evidence refuses (`bad_evidence`,
     nothing written) unless QUOTE, trimmed, is >= 20 characters and appears inside the
     row's `#### Phase N` plan section (anywhere in the plan for a row with no phase).
+    `manual` is a second valueless tag (`_manual_`, a row parked for a human); its
+    --evidence is a free-text reason, not checked against any plan.
+  close-tasks.sh mark --file TASKS.md --row NEEDLE --state open|active|done
+    The only writer of an EXISTING row's checkbox: `[ ]`, `[~]` or `[x]`. NEEDLE must
+    whole-token match exactly one row in Active / Pending or Blocked (else `{error, code}`,
+    exit 1, nothing written). `done` moves the row to ## Done with a `_completed_at:` stamp,
+    exactly as `close` does; the other states edit it where it stands. CRLF is kept.
+    Prints `{line, state, changed, text}`.
+  close-tasks.sh next --file TASKS.md [--failures FILE]
+    Read-only. Prints `{line, text, slug, state}` for the one row an unattended loop should
+    take, or `{}` (exit 0) when there is none. Active / Pending rows only; `[~]` before
+    `[ ]`, then (P0)-(P3) (no priority last), then file order. When `waves --gate` reports
+    action items enabled, only the `now` wave is eligible and an empty wave is `{}`. Skips
+    `_manual_` rows, `_bug_` rows with no (P0)-(P3) severity (untriaged), rows whose
+    `_after:` row is still open, and rows whose slug has `pipeline.loop.max_row_failures`
+    (default 2) or more entries in FILE (default `.claude/parallel/loop-failures.tsv`
+    beside TASKS.md; `slug<TAB>count` per line). `text` is the row after its checkbox, an
+    exact `--row` needle; `slug` is `[a-z0-9-]`, at most 40 chars, with `-2`, `-3` on collision.
 EOF
 }
 
@@ -237,7 +261,9 @@ REMOVE=""
 TAG=""
 TEXT=""
 STATE="open"
+STATE_SET=0
 UNLESS=""
+FAILURES=""
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -261,8 +287,9 @@ while [ $# -gt 0 ]; do
     --remove) REMOVE="$2"; shift 2 ;;
     --tag) TAG="$2"; shift 2 ;;
     --text) TEXT="$2"; shift 2 ;;
-    --state) STATE="$2"; shift 2 ;;
+    --state) STATE="$2"; STATE_SET=1; shift 2 ;;
     --unless) UNLESS="$2"; shift 2 ;;
+    --failures) FAILURES="$2"; shift 2 ;;
     -h|--help) usage; exit 0 ;;
     *) echo "{\"error\":\"unknown arg: $1\"}" >&2; usage; exit 2 ;;
   esac
@@ -1386,15 +1413,10 @@ def waves_conflict_config(base_dir):
     return t, g
 
 
-def do_waves(args):
-    if args.gate:
-        return do_waves_gate(args)
-    lines = read_lines(args.file)
-    sections = parse_sections(lines)
-    base_dir = os.path.dirname(os.path.abspath(args.file)) or os.getcwd()
-    surfaces = load_surfaces(base_dir)
-
-    undone = []  # Active / Pending and Blocked rows that are not [x]
+def undone_rows(lines, sections):
+    """Every Active / Pending and Blocked row that is not [x], parsed, in file order,
+    with `bucket` ('open'|'blocked'), 1-based `line` and its plan key `pkey`."""
+    undone = []
     for i, line in enumerate(lines):
         r = parse_row(line)
         sec = section_for(sections, i)
@@ -1409,6 +1431,18 @@ def do_waves(args):
         slug = r['plan_slug'] or base
         r['pkey'] = normalize_plan_key(slug) if slug else None
         undone.append(r)
+    return undone
+
+
+def do_waves(args):
+    if args.gate:
+        return do_waves_gate(args)
+    lines = read_lines(args.file)
+    sections = parse_sections(lines)
+    base_dir = os.path.dirname(os.path.abspath(args.file)) or os.getcwd()
+    surfaces = load_surfaces(base_dir)
+
+    undone = undone_rows(lines, sections)  # Active / Pending and Blocked rows that are not [x]
 
     cands = [r for r in undone if r['bucket'] == 'open' and not r['manual']]
     needs_you = [r for r in undone if r['bucket'] == 'open' and r['manual']]
@@ -1646,7 +1680,7 @@ def do_waves(args):
 # `_lane:` row tags. It edits one open row's trailer and nothing else.
 # ---------------------------------------------------------------------------
 
-TAG_SPEC_RE = re.compile(r'^_?(?:(after|conflicts|lane):\s*([a-z0-9:/.-]+?)|(bug))_?$')
+TAG_SPEC_RE = re.compile(r'^_?(?:(after|conflicts|lane):\s*([a-z0-9:/.-]+?)|(bug|manual))_?$')
 
 
 def tag_fail(msg, code, **extra):
@@ -1755,10 +1789,10 @@ def do_tag(args):
     m = TAG_SPEC_RE.match(spec.strip())
     if not m:
         return tag_fail(f'bad tag {spec!r}: want after:<plan>[:<phase>], conflicts:<plan>[:<phase>] '
-                        f'lane:<name> with values in [a-z0-9:/.-], or the valueless bug', 'bad_grammar')
-    key, value = (m.group(1), m.group(2)) if m.group(1) else ('bug', None)
+                        f'lane:<name> with values in [a-z0-9:/.-], or the valueless bug / manual', 'bad_grammar')
+    key, value = (m.group(1), m.group(2)) if m.group(1) else (m.group(3), None)
     base_dir = os.path.dirname(os.path.abspath(args.file)) or os.getcwd()
-    if key == 'bug':
+    if key in ('bug', 'manual'):
         pass
     elif key == 'lane':
         if not LANE_RE.fullmatch(f'_lane: {value}_'):
@@ -1801,14 +1835,17 @@ def do_tag(args):
                         'ambiguous', lines=[h + 1 for h in hits])
     i = hits[0]
     line = bodies[i]
-    if args.evidence is not None:
+    if args.evidence is not None and key == 'manual':
+        if not args.evidence.strip():
+            return tag_fail('a manual tag needs a non-empty --evidence reason', 'bad_evidence', line=i + 1)
+    elif args.evidence is not None:
         bad = check_evidence(args.evidence, parse_row(line), base_dir)
         if bad:
             return tag_fail(bad, 'bad_evidence', line=i + 1)
     tr = trailer(line)
-    if key == 'bug':
-        value, token = True, '_bug_'
-        existing = [True] if BUG_RE.search(tr) else []
+    if key in ('bug', 'manual'):
+        value, token = True, f'_{key}_'
+        existing = [True] if (BUG_RE if key == 'bug' else MANUAL_RE).search(tr) else []
     else:
         token = f'_{key}: {value}_'
         existing = {'after': AFTER_RE, 'conflicts': CONFLICTS_RE, 'lane': LANE_RE}[key].findall(tr)
@@ -1833,8 +1870,156 @@ def do_tag(args):
         with open(tmp, 'w', encoding='utf-8', newline='') as f:
             f.write(''.join(raw_lines))
         os.replace(tmp, args.file)
-    print(json.dumps({'line': i + 1, 'tag': token, 'action': 'add' if args.add else 'remove',
-                      'changed': changed, 'text': line.strip()}, indent=2))
+    out = {'line': i + 1, 'tag': token, 'action': 'add' if args.add else 'remove',
+           'changed': changed, 'text': line.strip()}
+    if key == 'manual' and args.evidence is not None:
+        out['reason'] = args.evidence.strip()
+    print(json.dumps(out, indent=2))
+    return 0
+
+
+# ---------------------------------------------------------------------------
+# `mark` and `next` -- the row primitives an unattended loop needs: set one
+# existing row's checkbox, and name the one row to take next.
+# ---------------------------------------------------------------------------
+
+MARK_STATES = {'open': ' ', 'active': '~', 'done': 'x'}
+
+
+def do_mark(args):
+    if not args.row:
+        return tag_fail('--row <needle> is required', 'no_row')
+    if not getattr(args, 'state_set', False) or args.state not in MARK_STATES:
+        return tag_fail(f'--state must be one of open, active, done (got {args.state!r})', 'bad_state')
+    with open(args.file, encoding='utf-8', newline='') as f:
+        raw = f.read()
+    eol = '\r\n' if '\r\n' in raw else '\n'
+    bodies = [split_eol(l)[0] for l in raw.splitlines(keepends=True)]
+    sections = parse_sections(bodies)
+    hits = []
+    for i, line in enumerate(bodies):
+        rm = ROW_RE.match(line)
+        if not rm or rm.group(2) == 'x' or open_kind(section_for(sections, i)) is None:
+            continue
+        if token_hit(args.row, line):
+            hits.append(i)
+    if not hits:
+        return tag_fail(f'no open row matches {args.row!r}', 'no_match')
+    if len(hits) > 1:
+        return tag_fail(f'{len(hits)} open rows match {args.row!r}; use a more specific needle',
+                        'ambiguous', lines=[h + 1 for h in hits])
+    i = hits[0]
+    old = bodies[i]
+    prefix, _cur, rest = ROW_RE.match(old).groups()
+    if args.state == 'done':
+        new_line = close_row_text(old)
+        out = insert_into_done(bodies[:i] + bodies[i + 1:], [new_line])
+        changed = True
+    else:
+        new_line = prefix + MARK_STATES[args.state] + rest
+        out = list(bodies)
+        out[i] = new_line
+        changed = new_line != old
+    if changed:
+        tmp = f'{args.file}.tmp{os.getpid()}'
+        with open(tmp, 'w', encoding='utf-8', newline='') as f:
+            f.write(eol.join(out) + eol)
+        os.replace(tmp, args.file)
+    print(json.dumps({'line': i + 1, 'state': args.state, 'changed': changed,
+                      'text': new_line.strip()}, indent=2))
+    return 0
+
+
+def loop_failure_counts(path):
+    """slug -> failure count from a `slug<TAB>count` file; a missing or malformed
+    line counts nothing."""
+    counts = {}
+    try:
+        with open(path, encoding='utf-8') as f:
+            for ln in f:
+                parts = ln.rstrip('\r\n').split('\t')
+                if len(parts) >= 2 and parts[1].strip().isdigit():
+                    counts[parts[0]] = int(parts[1])
+    except OSError:
+        pass
+    return counts
+
+
+def loop_max_failures(base_dir):
+    cfg = load_json(os.path.join(base_dir, '.claude', 'project.json'))
+    lp = cfg.get('pipeline') if isinstance(cfg, dict) else None
+    lp = lp.get('loop') if isinstance(lp, dict) else None
+    n = lp.get('max_row_failures') if isinstance(lp, dict) else None
+    return 2 if isinstance(n, bool) or not isinstance(n, int) or n < 1 else n
+
+
+def row_slugs(rows):
+    """One lane-safe slug per row ([a-z0-9-], <= 40 chars, no leading dot), in file
+    order; a collision gets -2, -3 ... so every slug is unique."""
+    used, out = set(), {}
+    for r in rows:
+        base = re.sub(r'[^a-z0-9]+', '-', r['title'].lower()).strip('-')[:40].strip('-') or 'row'
+        slug, n = base, 1
+        while slug in used:
+            n += 1
+            suffix = f'-{n}'
+            slug = base[:40 - len(suffix)].rstrip('-') + suffix
+        used.add(slug)
+        out[r['line']] = slug
+    return out
+
+
+def captured(fn, args):
+    """Run a subcommand in-process and return its JSON stdout, parsed ({} on failure)."""
+    import io, contextlib
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        fn(args)
+    try:
+        return json.loads(buf.getvalue())
+    except ValueError:
+        return {}
+
+
+def do_next(args):
+    lines = read_lines(args.file)
+    sections = parse_sections(lines)
+    base_dir = os.path.dirname(os.path.abspath(args.file)) or os.getcwd()
+    undone = undone_rows(lines, sections)
+    pool = [r for r in undone if r['bucket'] == 'open']
+    slugs = row_slugs(pool)
+
+    now_lines = None
+    if captured(do_waves_gate, args).get('enabled'):
+        wave_args = Args()
+        wave_args.__dict__.update(args.__dict__)
+        wave_args.gate, wave_args.write = False, ''
+        now_lines = {r['line'] for r in captured(do_waves, wave_args).get('now', {}).values()}
+
+    fpath = args.failures or os.path.join(base_dir, '.claude', 'parallel', 'loop-failures.tsv')
+    fails = loop_failure_counts(fpath)
+    cap = loop_max_failures(base_dir)
+
+    def eligible(r):
+        if r['manual'] or (r['bug'] and not r['priority']):
+            return False
+        if now_lines is not None and r['line'] not in now_lines:
+            return False
+        if fails.get(slugs[r['line']], 0) >= cap:
+            return False
+        return not any(t['line'] != r['line'] for ref in r['after'] for t in ref_rows(ref, undone))
+
+    def order_key(r):
+        return (0 if r['state'] == '~' else 1, int(r['priority'][1]) if r['priority'] else 4, r['line'])
+
+    picks = sorted((r for r in pool if eligible(r)), key=order_key)
+    if not picks:
+        print('{}')
+        return 0
+    r = picks[0]
+    text = ROW_RE.match(lines[r['line'] - 1]).group(3)[1:].strip()
+    print(json.dumps({'line': r['line'], 'text': text, 'slug': slugs[r['line']],
+                      'state': 'in_progress' if r['state'] == '~' else 'open'}))
     return 0
 
 
@@ -2087,7 +2272,9 @@ def main(argv):
     a.tag = ''
     a.text = ''
     a.state = 'open'
+    a.state_set = False
     a.unless = ''
+    a.failures = ''
     it = iter(argv[1:])
     for tok in it:
         if tok == '--file':
@@ -2130,6 +2317,9 @@ def main(argv):
             a.text = next(it)
         elif tok == '--state':
             a.state = next(it)
+            a.state_set = True
+        elif tok == '--failures':
+            a.failures = next(it)
         elif tok == '--unless':
             a.unless = next(it)
 
@@ -2148,6 +2338,10 @@ def main(argv):
         return do_waves(a)
     elif sub == 'tag':
         return do_tag(a)
+    elif sub == 'mark':
+        return do_mark(a)
+    elif sub == 'next':
+        return do_next(a)
     elif sub == 'add':
         return do_add(a)
     else:
@@ -2191,6 +2385,13 @@ case "$SUBCMD" in
     ARGS+=("--text" "$TEXT" "--state" "$STATE")
     [ -n "$UNLESS" ] && ARGS+=("--unless" "$UNLESS")
     [ "$DRY_RUN" -eq 1 ] && ARGS+=("--dry-run")
+    ;;
+  mark)
+    ARGS+=("--row" "$ROW")
+    [ "$STATE_SET" -eq 1 ] && ARGS+=("--state" "$STATE")
+    ;;
+  next)
+    [ -n "$FAILURES" ] && ARGS+=("--failures" "$FAILURES")
     ;;
   tag)
     ARGS+=("--row" "$ROW")

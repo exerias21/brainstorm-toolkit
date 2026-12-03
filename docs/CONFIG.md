@@ -487,9 +487,13 @@ tier by design.
 
 `pipeline.loop.*` tunes the backlog loop and is **entirely optional** (defaults
 shown above). `max_items` caps how many TASKS.md rows one `/sdlc --queue`
-invocation consumes; `batch_size` is read only by `scripts/loop-runner.sh` and
+invocation consumes, and how many rows one `scripts/loop-runner.sh --lane` run takes;
+`batch_size` is read only by the batch mode of `scripts/loop-runner.sh` and
 sets how many completed items a single headless process handles before context
 is reset at a clean boundary; `max_hops` bounds the auto-continue chain.
+`overseer` (default empty) names a session that `loop-runner.sh --lane` sends one line when a run
+landed a row, parked one or added a question; `max_row_failures` (default `2`) is how many failed
+attempts park a row `_manual_` (read by `loop-runner.sh --lane` and `close-tasks.sh next`).
 `auto_continue` is **off by default** and Claude/Codex only. When true, the Stop
 hook executes a single non-`confirm` `.next-action` entry instead of just
 printing it, so the loop self-advances. It never chains a `confirm: true` action

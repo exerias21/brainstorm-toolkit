@@ -19,18 +19,15 @@ conditions are here.
 
 Loop (knobs under `project.json` `pipeline.loop.*`, all optional):
 
-1. **Select** the next item — highest-priority `Active / Pending` row (`[~]` first),
-   **excluding `_manual_` rows** (a human-only row is never selected into the loop).
-   Mark it `[~]`. **When action items are enabled** (`bash scripts/close-tasks.sh waves --file TASKS.md --gate`
-   prints `enabled: true`: `pipeline.action_items.enabled: false` is a veto, `true` a switch, and when
-   absent the configured `pipeline.action_items.file` — default `ACTION_ITEMS.md` — must exist beside
-   `TASKS.md` with the generated banner on line 1; read both keys first, never test the default name
-   when `file` is set; skipped when `scripts/close-tasks.sh` is unresolvable) select from the `now` wave of
-   `bash scripts/close-tasks.sh waves --file TASKS.md` instead, priority within it — picking by
-   plain priority would start a row whose dependency is not done. An **empty `now` wave (with or
-   without `needs_you` rows) parks** via the Park protocol below with `<resume-cmd>` =
-   `/sdlc-status` and the reason (`needs_you` rows, blocked rows, or nothing open); it never
-   falls back to priority order.
+1. **Select** the next item: run `bash scripts/close-tasks.sh next --file TASKS.md`, which prints
+   `{line, text, slug, state}` for the one row to take, or `{}`. It holds the rule: `Active / Pending`
+   only, `[~]` first, then `(P0)`-`(P3)`, skipping `_manual_` rows (a human-only row is never selected
+   into the loop), untriaged `_bug_` rows and rows behind an open `_after:`; and, when action items are
+   enabled (`waves --gate` prints `enabled: true`), taking only the `now` wave, because picking by
+   plain priority would start a row whose dependency is not done. Mark the row `[~]`. When `next`
+   prints `{}`, **park** via the Park protocol below with `<resume-cmd>` = `/sdlc-status` and the
+   reason (`needs_you` rows, blocked rows, or nothing open); it never falls back to priority order.
+   With `scripts/close-tasks.sh` unresolvable, take the highest-priority open row by hand under the same exclusions.
 2. **Run** the full pipeline (Stages 1.5–6) for that item as a single-item run — its
    own **canonical envelope** and its own shared 3-iteration fix budget. **Each item's
    `feature_slug` is distinct per row** — `<plan-slug>-<row-id>` (e.g. row `Q1` of

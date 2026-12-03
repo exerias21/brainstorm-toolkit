@@ -1745,13 +1745,13 @@ D1="$(doc_repo dr1 '{"test":{"unit":"true"},"pipeline":{"parallel":{"lane_setup"
 printf '# T\n\n## Active / Pending\n\n- [ ] existing\n' > "$D1/TASKS.md"; git -C "$D1" add TASKS.md; git -C "$D1" commit -q -m tasks
 run bash -c "cd '$D1' && bash '$LANES' doctor"
 expect_rc "$RC" 0 "$OUT"
-for c in worktree-create setup tests allowlist hooks leases; do
+for c in worktree-create setup tests allowlist hooks leases loop; do
   printf '%s\n' "$OUT" | grep -q "^doctor: $c " || fail "no $c line: $OUT"
 done
 printf '%s\n' "$OUT" | grep -q '^doctor: setup ok ' || fail "setup not ok: $OUT"
 printf '%s\n' "$OUT" | grep -q '^doctor: tests ok ' || fail "tests not ok: $OUT"
 printf '%s\n' "$OUT" | tail -n 1 | grep -qx 'doctor-complete: fail=0 warn=0' || fail "closing line: $OUT"
-[ "$(printf '%s\n' "$OUT" | grep -c '^doctor: ')" -eq 6 ] || fail "not one line per check: $OUT"
+[ "$(printf '%s\n' "$OUT" | grep -c '^doctor: ')" -eq 7 ] || fail "not one line per check: $OUT"
 doc_leftovers "$D1"
 ok
 
@@ -1889,6 +1889,266 @@ ok
 CASE="doctor: --threshold-min refuses a non-number"
 run bash -c "cd '$D1' && bash '$LANES' doctor --threshold-min soon"
 expect_rc "$RC" 2 "$OUT"
+ok
+
+# ── loop-runner.sh --lane / cron-line, and the loop doctor check ────────────
+LOOP="$PLUGIN_ROOT/scripts/loop-runner.sh"
+FAKELOOP="$ROOT_TMP/fakeloop"
+cat > "$FAKELOOP" <<'EOF'
+#!/usr/bin/env bash
+# Fake claude for item mode: logs argv + stdin; for a runner prompt it commits in its cwd.
+#   FAKE_LOOP_MODE=none        commit nothing (a run that did not end green)
+#   FAKE_LOOP_FAIL_MATCH=TEXT  commit nothing when the prompt contains TEXT
+#   FAKE_LOOP_ASK=1            write a question file at the path the prompt names
+#   FAKE_LOOP_HANG=FILE        touch FILE, then wait for FILE.stop
+if [ "${1:-}" = "--help" ]; then
+  printf '  --permission-prompts <target>\n  --exclude-dynamic-system-prompt-sections\n  --tools <tools...>\n  --strict-mcp-config\n'
+  exit 0
+fi
+stdin="$(cat)"
+printf '%s PROMPT: %s' "$*" "$stdin" | tr '\n' ' ' >> "$FAKE_LOG"; echo >> "$FAKE_LOG"
+result='{"type":"result","subtype":"success","is_error":false,"session_id":"loop-%s","num_turns":1,"total_cost_usd":0.01,"result":"done","permission_denials":[],"usage":{"input_tokens":5,"cache_read_input_tokens":1000,"cache_creation_input_tokens":0,"output_tokens":10,"iterations":[{"input_tokens":5,"cache_read_input_tokens":1000,"cache_creation_input_tokens":0,"output_tokens":10}]}}\n'
+case "$stdin" in *"Take exactly one task"*) ;; *) printf "$result" "$$"; exit 0 ;; esac
+mode="${FAKE_LOOP_MODE:-commit}"
+if [ -n "${FAKE_LOOP_FAIL_MATCH:-}" ]; then case "$stdin" in *"$FAKE_LOOP_FAIL_MATCH"*) mode=none ;; esac; fi
+if [ -n "${FAKE_LOOP_ASK:-}" ]; then
+  qf="$(printf '%s' "$stdin" | sed -n 's/.*write the question to \(.*\.md\) and stop.*/\1/p')"
+  printf 'Which database should this use?\n' > "$qf"
+fi
+if [ -n "${FAKE_LOOP_HANG:-}" ]; then
+  : > "$FAKE_LOOP_HANG"
+  while [ ! -f "$FAKE_LOOP_HANG.stop" ]; do sleep 0.1; done
+  mode=none
+fi
+if [ "$mode" = commit ]; then
+  f="work-$(printf '%s' "$stdin" | cksum | cut -d' ' -f1).txt"
+  echo done > "$f"
+  git add -A -- . ':!TASKS.md' ':!.claude' && git commit -q -m "work $f"
+fi
+printf "$result" "$$"
+EOF
+chmod +x "$FAKELOOP"
+
+# loop_repo <name> [project.json body] <TASKS.md rows...>: a repo whose gate passes, with TASKS.md tracked.
+loop_repo() {
+  local d cfg="$2"; d="$(new_repo "$1")"; shift 2
+  mkdir -p "$d/.claude"
+  printf '%s\n' "$cfg" > "$d/.claude/project.json"
+  printf '## Active / Pending\n' > "$d/TASKS.md"
+  for row in "$@"; do printf '%s\n' "$row" >> "$d/TASKS.md"; done
+  printf '\n## Done\n' >> "$d/TASKS.md"
+  git -C "$d" add TASKS.md && git -C "$d" commit -q -m rows
+  printf '%s' "$d"
+}
+LOOP_CFG='{"pipeline":{"parallel":{"gate_command":"sh test.sh","runner":{"allowed_tools":"Read,Edit"}}}}'
+# run_loop <repo> [ENV=VALUE...]: one item-mode run against that repo, with the fake claude.
+run_loop() {
+  local r="$1"; shift
+  run env PARALLEL_STATE_DIR="$r/.claude/parallel" RUNNER_CLAUDE_BIN="$FAKELOOP" FAKE_LOG="$r/.claude/fake.log" "$@" \
+    bash -c "cd '$r' && bash '$LOOP' --lane"
+}
+loop_state() { printf '%s' "$1/.claude/parallel"; }
+loop_ticks() { grep -c '"type":"loop.tick"' "$(loop_state "$1")/events.v1.jsonl" 2>/dev/null || true; }
+runner_calls() { grep -c 'Take exactly one task' "$1/.claude/fake.log" 2>/dev/null || true; }
+
+CASE="loop-runner --lane: two rows land as two commits; nothing is left behind, one loop.tick, both rows [x]; origin is untouched"
+LR="$(loop_repo loop1 "$LOOP_CFG" '- [ ] (P1) First row' '- [ ] (P2) Second row')"
+git init -q --bare -b main "$ROOT_TMP/loop1-origin.git"
+git -C "$LR" remote add origin "$ROOT_TMP/loop1-origin.git"
+git -C "$LR" push -q origin main
+origin_before="$(git -C "$ROOT_TMP/loop1-origin.git" for-each-ref)"
+base_count="$(git -C "$LR" rev-list --count main)"
+run_loop "$LR"
+expect_rc "$RC" 0 "$OUT"
+[ "$(git -C "$LR" rev-list --count main)" -eq $((base_count + 2)) ] || fail "target should advance by exactly two commits: $OUT"
+[ "$(git -C "$LR" rev-list --merges --count main)" -eq 0 ] || fail "a merge commit reached the target"
+git -C "$LR" log --format=%s main | head -2 | grep -vq '^work ' && fail "a commit on the target is not a lane commit"
+[ "$(git -C "$ROOT_TMP/loop1-origin.git" for-each-ref)" = "$origin_before" ] || fail "origin moved: nothing may push"
+[ "$(git -C "$LR" worktree list | wc -l)" -eq 1 ] || fail "a lane worktree was left: $(git -C "$LR" worktree list)"
+[ -z "$(git -C "$LR" for-each-ref refs/heads/lane)" ] || fail "a lane branch was left"
+[ -z "$(PARALLEL_STATE_DIR="$(loop_state "$LR")" bash "$LEASE" list)" ] || fail "a lease was left behind"
+[ "$(loop_ticks "$LR")" -eq 1 ] || fail "want one loop.tick event, got $(loop_ticks "$LR")"
+[ "$(grep -c '^- \[x\]' "$LR/TASKS.md")" -eq 2 ] || fail "both rows should be [x]: $(cat "$LR/TASKS.md")"
+sed -n '/^## Done/,$p' "$LR/TASKS.md" | grep -q 'First row' || fail "First row is not under ## Done"
+[ "$(runner_calls "$LR")" -eq 2 ] || fail "want two fresh runner calls, got $(runner_calls "$LR")"
+[ -z "$(git -C "$LR" status --porcelain -- . ':!TASKS.md')" ] || fail "the main tree holds stray changes"
+ok
+
+CASE="loop-runner --lane: the runner argv carries Skill and Agent, and the prompt has the no-git-writes guard and the final restore/add/commit"
+L1="$(sed -n 1p "$LR/.claude/fake.log")"
+printf '%s' "$L1" | grep -q -- '--tools Bash,Read,Edit,Write,Glob,Grep,Skill,Agent,TodoWrite --strict-mcp-config' || fail "tool set: $L1"
+printf '%s' "$L1" | grep -q -- '--allowed-tools Read,Edit,Skill,Agent,Bash(git add:\*),Bash(git commit:\*),Bash(git restore:\*)' || fail "allowlist: $L1"
+printf '%s' "$L1" | grep -qF 'GIT: never run a git command that writes — no stash, commit, checkout, switch, reset, restore, rebase, merge, clean, or branch creation.' || fail "guard sentence missing: $L1"
+printf '%s' "$L1" | grep -qF 'git restore -- TASKS.md' || fail "git restore -- TASKS.md missing: $L1"
+printf '%s' "$L1" | grep -qF "git add -A -- . ':!TASKS.md' ':!.claude'" || fail "add pathspec missing: $L1"
+printf '%s' "$L1" | grep -qF 'Task: (P1) First row' || fail "row text missing: $L1"
+ls "$(loop_state "$LR")"/loop-prompt-* >/dev/null 2>&1 && fail "a generated prompt file was left behind"
+ok
+
+CASE="loop-runner --lane: a run with no commit is counted, the row stays open, and at max_row_failures it is parked _manual_"
+LR="$(loop_repo loop2 "$LOOP_CFG" '- [ ] (P1) Only row')"
+run_loop "$LR" FAKE_LOOP_MODE=none
+expect_rc "$RC" 0 "$OUT"
+grep -q '^- \[ \] (P1) Only row$' "$LR/TASKS.md" || fail "row should be back to open and untagged: $(cat "$LR/TASKS.md")"
+[ "$(cat "$(loop_state "$LR")/loop-failures.tsv")" = "$(printf 'only-row\t1')" ] || fail "failure count: $(cat "$(loop_state "$LR")/loop-failures.tsv")"
+run_loop "$LR" FAKE_LOOP_MODE=none
+expect_rc "$RC" 0 "$OUT"
+grep -q '^- \[ \] (P1) Only row .*_manual_$' "$LR/TASKS.md" || fail "row should be parked _manual_: $(cat "$LR/TASKS.md")"
+[ "$(cat "$(loop_state "$LR")/loop-failures.tsv")" = "$(printf 'only-row\t2')" ] || fail "second failure count"
+calls="$(runner_calls "$LR")"
+run_loop "$LR" FAKE_LOOP_MODE=none
+expect_rc "$RC" 0 "$OUT"
+[ "$(runner_calls "$LR")" -eq "$calls" ] || fail "a parked row must not start another runner"
+[ "$(git -C "$LR" rev-list --count main)" -eq 2 ] || fail "nothing should have landed"
+ok
+
+CASE="loop-runner --lane: a held merge lease (exit 3) is retried next run with no failure count, reusing the committed lane"
+LR="$(loop_repo loop3 "$LOOP_CFG" '- [ ] (P1) Only row')"
+PARALLEL_STATE_DIR="$(loop_state "$LR")" bash "$LEASE" acquire merge-queue --holder other --ttl 600 >/dev/null
+run_loop "$LR"
+expect_rc "$RC" 0 "$OUT"
+grep -q '^- \[ \] (P1) Only row$' "$LR/TASKS.md" || fail "row should be open again: $(cat "$LR/TASKS.md")"
+[ ! -s "$(loop_state "$LR")/loop-failures.tsv" ] || fail "a held lease must not count a failure: $(cat "$(loop_state "$LR")/loop-failures.tsv")"
+git -C "$LR" show-ref --verify --quiet refs/heads/lane/loop-only-row-1 || fail "the committed lane should stay"
+[ "$(git -C "$LR" rev-list --count main)" -eq 2 ] || fail "nothing should have landed"
+PARALLEL_STATE_DIR="$(loop_state "$LR")" bash "$LEASE" release merge-queue --holder other >/dev/null
+run_loop "$LR"
+expect_rc "$RC" 0 "$OUT"
+[ "$(git -C "$LR" rev-list --count main)" -eq 3 ] || fail "the retry should land: $OUT"
+[ "$(runner_calls "$LR")" -eq 1 ] || fail "the retry must reuse the lane, not start a second runner (calls: $(runner_calls "$LR"))"
+grep -q '^- \[x\] (P1) Only row' "$LR/TASKS.md" || fail "row should be [x]: $(cat "$LR/TASKS.md")"
+ok
+
+CASE="loop-runner --lane: a held orchestrator lease exits 0 after recording loop.tick, and touches nothing"
+LR="$(loop_repo loop4 "$LOOP_CFG" '- [ ] (P1) Only row')"
+cp "$LR/TASKS.md" "$LR/TASKS.before"
+PARALLEL_STATE_DIR="$(loop_state "$LR")" bash "$LEASE" acquire orchestrator --holder human --ttl 600 >/dev/null
+run_loop "$LR"
+expect_rc "$RC" 0 "$OUT"
+[ "$(loop_ticks "$LR")" -eq 1 ] || fail "want one loop.tick, got $(loop_ticks "$LR")"
+[ ! -e "$LR/.claude/fake.log" ] || fail "a runner started despite the held lease"
+cmp -s "$LR/TASKS.md" "$LR/TASKS.before" || fail "TASKS.md changed"
+PARALLEL_STATE_DIR="$(loop_state "$LR")" bash "$LEASE" list | grep -q '^orchestrator.human' || fail "the human's lease was disturbed"
+ok
+
+CASE="loop-runner --lane: a run killed mid-loop still releases the orchestrator lease (EXIT trap)"
+LR="$(loop_repo loop5 "$LOOP_CFG" '- [ ] (P1) Only row')"
+hang="$LR/hang.marker"
+env PARALLEL_STATE_DIR="$(loop_state "$LR")" RUNNER_CLAUDE_BIN="$FAKELOOP" FAKE_LOG="$LR/.claude/fake.log" FAKE_LOOP_HANG="$hang" \
+  bash -c "cd '$LR' && exec bash '$LOOP' --lane" >"$LR/loop.out" 2>&1 &
+LP=$!
+for _ in $(seq 1 300); do [ -f "$hang" ] && break; sleep 0.1; done
+[ -f "$hang" ] || { kill "$LP" 2>/dev/null || true; fail "the fake runner never started: $(cat "$LR/loop.out")"; }
+PARALLEL_STATE_DIR="$(loop_state "$LR")" bash "$LEASE" list | grep -q '^orchestrator.loop-runner' || fail "the loop should hold the lease while running"
+kill -TERM "$LP"
+: > "$hang.stop"
+wait "$LP" || true
+[ -z "$(PARALLEL_STATE_DIR="$(loop_state "$LR")" bash "$LEASE" list)" ] || fail "the lease survived a killed run"
+ok
+
+CASE="loop-runner: batch mode is unchanged -- --dry-run prints the same batch command, and --lane adds nothing to it"
+BR="$(loop_repo loop6 "$LOOP_CFG" '- [ ] One' '- [ ] Two')"
+run bash -c "cd '$BR' && bash '$LOOP' --queue 3 --dry-run"
+expect_rc "$RC" 0 "$OUT"
+printf '%s\n' "$OUT" | sed -n 1p | grep -qx '\[loop-runner\] batch-handoff: 2 pending; X=3; engine=claude (dry-run)' || fail "banner: $OUT"
+printf '%s\n' "$OUT" | sed -n 2p | grep -q '^\[dry-run\] claude -p --allowed-tools Bash\\,Read\\,Write\\,Edit\\,Glob\\,Grep\\,Skill\\,TodoWrite\\,WebSearch\\,WebFetch ' || fail "command head: $OUT"
+printf '%s\n' "$OUT" | sed -n 2p | tr -d '\\' | grep -q 'queue mode (--queue 3) over the pending TASKS.md backlog: process up to 3 pending items, then stop\.' || fail "prompt body: $OUT"
+printf '%s\n' "$OUT" | sed -n 2p | tr -d '\\' | grep -q 'make NO git commits\.' || fail "prompt tail: $OUT"
+printf '%s' "$OUT" | grep -q 'lane' && fail "batch mode mentions a lane: $OUT"
+ok
+
+CASE="loop-runner --lane: a question file becomes a _manual_ row once, and the overseer gets one line only when something changed"
+LR="$(loop_repo loop7 '{"pipeline":{"loop":{"overseer":"orch-agent"},"parallel":{"gate_command":"sh test.sh","runner":{"allowed_tools":"Read,Edit"}}}}' '- [ ] (P1) Ask row')"
+run_loop "$LR" FAKE_LOOP_ASK=1
+expect_rc "$RC" 0 "$OUT"
+grep -q '^- \[ \] Question from the unattended loop: Which database should this use? .*ask-row.md.* — _manual_$' "$LR/TASKS.md" || fail "question row: $(cat "$LR/TASKS.md")"
+[ "$(grep -c 'Question from the unattended loop' "$LR/TASKS.md")" -eq 1 ] || fail "question row duplicated"
+SEND="$(grep -- '--model haiku' "$LR/.claude/fake.log" | head -1)"
+printf '%s' "$SEND" | grep -q -- '--allowed-tools ToolSearch,SendMessage' || fail "overseer argv: $SEND"
+printf '%s' "$SEND" | grep -qF 'Send orch-agent this exact text: loop: landed 1 (' || fail "overseer text: $SEND"
+printf '%s' "$SEND" | grep -qF 'questions 1, next none' || fail "overseer summary: $SEND"
+sends="$(grep -c -- '--model haiku' "$LR/.claude/fake.log")"
+run_loop "$LR"
+expect_rc "$RC" 0 "$OUT"
+[ "$(grep -c -- '--model haiku' "$LR/.claude/fake.log")" -eq "$sends" ] || fail "a quiet run must send nothing"
+ok
+
+CASE="loop-runner --lane: a dead allowlist entry files a _manual_ row and exits 2 before taking any row"
+LR="$(loop_repo loop8 '{"pipeline":{"parallel":{"gate_command":"sh test.sh","runner":{"allowed_tools":"Bash(scripts/:*)"}}}}' '- [ ] (P1) Only row')"
+run_loop "$LR"
+expect_rc "$RC" 2 "$OUT"
+grep -q 'Fix the runner allowlist for the unattended loop.* — _manual_$' "$LR/TASKS.md" || fail "no _manual_ row: $(cat "$LR/TASKS.md")"
+grep -q '^- \[ \] (P1) Only row$' "$LR/TASKS.md" || fail "the row must be untouched"
+[ ! -e "$LR/.claude/fake.log" ] || fail "a runner started"
+ok
+
+CASE="loop-runner --lane: the debris sweep removes a landed loop-* lane and a stale index.lock (pgrep hosts); a fresh lock stays"
+LR="$(loop_repo loop9 "$LOOP_CFG")"
+(cd "$LR" && bash "$LANES" create loop-old-1 --no-task-row) >/dev/null
+touch -d '2 hours ago' "$LR/.git/index.lock" 2>/dev/null || touch -t 202001010000 "$LR/.git/index.lock"
+run_loop "$LR"
+expect_rc "$RC" 0 "$OUT"
+git -C "$LR" show-ref --verify --quiet refs/heads/lane/loop-old-1 && fail "the landed lane was not swept: $OUT"
+if command -v pgrep >/dev/null 2>&1; then
+  [ ! -e "$LR/.git/index.lock" ] || fail "the stale lock was not removed: $OUT"
+else
+  printf '%s' "$OUT" | grep -q 'index.lock is more than 10 minutes old' || fail "a lock should only warn without pgrep: $OUT"
+fi
+touch "$LR/.git/index.lock"
+run_loop "$LR"
+[ -e "$LR/.git/index.lock" ] || fail "a fresh lock must stay"
+rm -f "$LR/.git/index.lock"
+ok
+
+CASE="loop-runner cron-line: prints one crontab line with the claude directory on PATH, --minute sets the minute, nothing is installed"
+CR="$(loop_repo loop10 "$LOOP_CFG")"
+mkdir -p "$ROOT_TMP/loopbin"; printf '#!/bin/sh\nexit 0\n' > "$ROOT_TMP/loopbin/claude"; chmod +x "$ROOT_TMP/loopbin/claude"
+run env PATH="$ROOT_TMP/loopbin:$PATH" bash -c "cd '$CR' && bash '$LOOP' cron-line 2>/dev/null"
+expect_rc "$RC" 0 "$OUT"
+[ "$(printf '%s\n' "$OUT" | wc -l)" -eq 1 ] || fail "want one line: $OUT"
+printf '%s' "$OUT" | grep -Eq '^17 \* \* \* \* cd .+ && PATH=.+loopbin:\$PATH bash .*loop-runner\.sh --lane >> \.claude/parallel/loop-cron\.log 2>&1$' || fail "line: $OUT"
+run env PATH="$ROOT_TMP/loopbin:$PATH" bash -c "cd '$CR' && bash '$LOOP' cron-line --minute 5 2>/dev/null"
+printf '%s' "$OUT" | grep -q '^5 \* \* \* \* ' || fail "minute: $OUT"
+run env PATH="$ROOT_TMP/loopbin:$PATH" bash -c "cd '$CR' && bash '$LOOP' cron-line --minute 61"
+expect_rc "$RC" 2 "$OUT"
+ok
+
+CASE="loop-runner cron-line: warns when gate_command is unset, and refuses (exit 2, no line) on a dead allowlist entry"
+CR="$(loop_repo loop11 '{"pipeline":{"parallel":{"runner":{"allowed_tools":"Read,Edit"}}}}')"
+run env PATH="$ROOT_TMP/loopbin:$PATH" bash -c "cd '$CR' && bash '$LOOP' cron-line"
+expect_rc "$RC" 0 "$OUT"
+printf '%s' "$OUT" | grep -q 'warning: pipeline.parallel.gate_command is unset' || fail "no gate warning: $OUT"
+CR="$(loop_repo loop12 '{"pipeline":{"parallel":{"gate_command":"true","runner":{"allowed_tools":"Bash(scripts/:*)"}}}}')"
+run env PATH="$ROOT_TMP/loopbin:$PATH" bash -c "cd '$CR' && bash '$LOOP' cron-line"
+expect_rc "$RC" 2 "$OUT"
+printf '%s' "$OUT" | grep -q 'loop-cron.log' && fail "a line was printed despite the dead entry"
+ok
+
+# loop_doctor <repo> <state> [ENV=VALUE...]: lanes.sh doctor against its own state dir.
+loop_doctor() {
+  local r="$1" st="$2"; shift 2
+  run env PARALLEL_STATE_DIR="$st" "$@" bash -c "cd '$r' && bash '$LANES' doctor"
+}
+CASE="doctor loop: skip with no loop.tick ever; ok when recent; warn at 3 hours; fail on a loop-runner lease expired over an hour"
+DL="$(doc_repo drl '{}')"
+st="$ROOT_TMP/state-drl"; rm -rf "$st"; mkdir -p "$st"
+loop_doctor "$DL" "$st"
+expect_rc "$RC" 0 "$OUT"
+printf '%s\n' "$OUT" | grep -q '^doctor: loop skip ' || fail "no tick should skip: $OUT"
+PARALLEL_STATE_DIR="$st" bash "$RUNNER" tick --lanes-open 0 --needs-operator 0 >/dev/null
+loop_doctor "$DL" "$st"
+printf '%s\n' "$OUT" | grep -q '^doctor: loop ok ' || fail "a fresh tick should be ok: $OUT"
+loop_doctor "$DL" "$st" LANES_NOW="$(( $(date +%s) + 4 * 3600 ))"
+expect_rc "$RC" 0 "$OUT"
+printf '%s\n' "$OUT" | grep -q '^doctor: loop warn ' || fail "a 4 hour old tick should warn: $OUT"
+printf '%s\n' "$OUT" | tail -n 1 | grep -qx 'doctor-complete: fail=0 warn=1' || fail "closing line: $OUT"
+printf 'orchestrator\tloop-runner\t%s\t%s\n' "$(( $(date +%s) - 7200 ))" "$(( $(date +%s) - 14000 ))" > "$st/leases.tsv"
+loop_doctor "$DL" "$st"
+expect_rc "$RC" 1 "$OUT"
+printf '%s\n' "$OUT" | grep -q '^doctor: loop fail .*still held by loop-runner' || fail "a stuck lease should fail: $OUT"
+printf 'orchestrator\thuman\t%s\t%s\n' "$(( $(date +%s) - 7200 ))" "$(( $(date +%s) - 14000 ))" > "$st/leases.tsv"
+loop_doctor "$DL" "$st"
+printf '%s\n' "$OUT" | grep -q '^doctor: loop fail' && fail "only a loop-runner hold is the loop's: $OUT"
 ok
 
 echo

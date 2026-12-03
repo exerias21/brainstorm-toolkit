@@ -56,6 +56,12 @@ holds `name`, `task`, `calls`, `cost_usd`, `pending_handoff`; it carries no runn
 print `quiet <M>m` from the file's mtime and, when `pending_handoff` is set, `rotating`. This is how
 lane work shows up with no TASKS.md row. Read-only; skip silently when the folder is absent.
 
+**Loop line.** From `<state>/events.v1.jsonl` (the same `<state>`), take the newest `loop.tick` event
+and count today's (UTC) `queue.attempt` events whose `result` is `landed`. Print the tick's age in
+minutes and the count, adding `STALE?` at 180 minutes or more (the cron line may have stopped; see
+`lanes.sh doctor`). Item-mode runs keep their `/sdlc` envelope inside the lane, so the Pipeline line
+never shows them; this line does. Omit it when the file holds no `loop.tick`.
+
 **`--reconcile` — backlog drift.** `TASKS.md` and the run envelopes can disagree, and
 nothing surfaced it before. Run `bash scripts/close-tasks.sh reconcile --file TASKS.md`
 (add `--apply` only after a single confirmation; without it the command writes nothing).
@@ -89,6 +95,7 @@ feature is off or `scripts/close-tasks.sh` is absent (`--no-copy-scripts` instal
    Blocked reasons: <reason1> ×N · <reason2> ×M  (omit if no blocked rows)
    Pipeline: <slug> @ <stage> (<pipeline>, in_progress 3d, quiet 12m — reconcile)  (add STALLED? at quiet 30m+; omit if none non-terminal)
    Runners: <name> (<task or "no task">, <N> calls, quiet <M>m)  (omit if none)
+   Loop: last tick <N>m ago, landed today <K>  (add STALE? at 180m+; omit if no loop.tick)
    Waves: now N across L lane(s), next M  (omit if skipped; one ⚠ line per overlap)
    ```
 

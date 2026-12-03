@@ -257,11 +257,11 @@ the hook. **Read `references/lanes-and-hooks.md`** first in a project with a com
 ## 12. Long runners: resume and rotate
 
 `runner.sh` stores each runner's `session_id` and resumes it for the next task. When the last
-turn's context passes the threshold (default 180k tokens, set 150k-250k with `--rotate-at`),
+turn's context passes the threshold (default 180k; `--rotate-at` 150k-250k),
 the next `resume` asks the old session for a hand-off note, starts a fresh session seeded with
-it, and records the new id; `resume --fresh` does it now. Re-use a warm runner for the next
-step of a series (`resume --task <next>`). To rotate by hand, or to write a hand-off for a subagent lane,
-**read `references/handoff-note.md`**. Details and flags: `references/runners.md`.
+it, and records its id; `resume --fresh` does it now. Re-use a warm runner for a series'
+next step (`resume --task <next>`). To rotate by hand, or to write a hand-off for a subagent lane,
+**read `references/handoff-note.md`**. Flags, and cron (never an in-session tick): `references/runners.md`.
 
 Pass `--task <id>` (the TASKS row or plan step) on `start` and whenever a runner moves to new
 work, so `bash scripts/runner.sh report` totals cost and denials by task. Never pipe
