@@ -3,23 +3,24 @@ name: sdlc
 description: >
   Run the full SDLC pipeline on a plan file, task id, task range (e.g. "1-5"), or
   an ad-hoc description: sanity-check → implement → evals → fix → validate →
-  flow trace, then hand off the validated changes in your working tree for you to
-  commit. Never commits, branches, pushes, or opens a PR — no git writes at all.
-  Use when you want full SDLC discipline on work you will review and commit
-  yourself, e.g. onto an open PR's branch.
-argument-hint: "plan-file | task-id | task-range | description  [--resume] [--queue N] [--no-scope-gate]"
+  flow trace, then hand off the validated changes in your working tree. No git
+  writes unless you pass --commit: then one local commit, never a push, branch
+  or PR. Use when you want full SDLC discipline on work you will review and
+  commit yourself, e.g. onto an open PR's branch.
+argument-hint: "plan-file | task-id | task-range | description  [--resume] [--queue N] [--no-scope-gate] [--commit | --no-commit]"
 metadata:
   brainstorm-toolkit-applies-to: claude copilot codex
 ---
 
-# sdlc — the full SDLC pipeline, leaving the commit to you (no git writes)
+# sdlc — the full SDLC pipeline, leaving the commit to you (no git writes unless `--commit`)
 
 > **Toolkit paths.** Every toolkit script or template path cited here resolves, first hit wins, against: a repo-local copy installed by `setup.sh`; else the plugin root (this skill's base directory two levels up, `<base>/../..`) when it holds that path; else `~/.claude/brainstorm-toolkit/` (the global shell install).
 
 ## Safety rules (read first; these must survive context compaction)
 
-- **No git writes — ever.** No `git add`, commit, branch, push, PR or `/review`. You hand over a
-  validated working tree; the user commits.
+- **No git writes unless you pass `--commit` (or set `pipeline.handoff.commit`); even then one
+  local commit, never a push.** No branch, push, PR, amend, `--no-verify` or `/review`, ever.
+  Stage 6's commit step is the only place a git write may happen.
 - **A delegated run never edits `TASKS.md`** under `pipeline.tasks.writer: "orchestrator"` — the
   orchestrator owns those writes and two writers race; report the rows instead (Stage 6).
 - **Stop on ambiguity** — if the plan has unclear steps, pause and ask.
@@ -39,7 +40,7 @@ metadata:
 | Skill | Input | Pipeline | Terminal action |
 |---|---|---|---|
 | `/task <description>` | ad-hoc ask | TDD red→green only | commit only if you ask |
-| `/sdlc <plan \| task-id \| range \| desc>` | plan, task(s), or ask | **full** (sanity→implement→evals→validate→flow trace) | **validated changes left in your working tree — you commit** |
+| `/sdlc <plan \| task-id \| range \| desc>` | plan, task(s), or ask | **full** (sanity→implement→evals→validate→flow trace) | **validated changes in your working tree — you commit (or `--commit`)** |
 
 For a single small fix with no plan behind it, prefer `/task`: the full pipeline costs more than it buys there.
 
@@ -49,7 +50,7 @@ each stage below names the one it loads.
 ## Prerequisites
 
 - You are on the branch the changes should land on (typically an open PR's
-  branch). `/sdlc` never switches branches and never commits.
+  branch). `/sdlc` never switches branches or pushes; it commits only under `--commit`.
 - `.claude/project.json` optional; every key optional. The eval stage and Stage 5's
   plan check + flow trace skip silently when their config or a plan target
   is absent.
@@ -65,10 +66,10 @@ each stage below names the one it loads.
 
 **Read `skills/sdlc/templates/output-verbosity.md` now** — default `quiet`, one line per stage.
 
-## Operator questions (opt-in)
+## Operator questions
 
-When `pipeline.question_advisor.enabled` is `true`, **read `skills/sdlc/templates/operator-gate.md`
-now** and run it before asking the operator anything. Otherwise never open it.
+Unless `pipeline.question_advisor.enabled` is `false`, **read `skills/sdlc/templates/operator-gate.md`
+now** and run it before asking the operator anything. When it is `false`, never open it.
 
 ## State envelope
 
@@ -77,7 +78,7 @@ Writes to `.claude/pipeline/<slug>/` — the canonical envelope
 
 - `run.json.pipeline = "sdlc"`.
 - Stage 6 sidecar is `handoff.json`
-  (`{branch, files_changed[], committed: false, suggested_commit_msg}`)
+  (`{branch, files_changed[], committed, suggested_commit_msg}`)
 
 **Resumption (`--resume`).** `/sdlc <input> --resume` resumes a paused/failed
 prior run for the resolved slug instead of restarting from scratch — **read
@@ -233,17 +234,19 @@ skipped, or the diff touched no code surface. When OFF, append `cleanup` to
 `run.json.stages_skipped` (reason in `data.skip_reasons.cleanup`) and skip to Stage 6 — do not load the template. When ON, **read
 `skills/sdlc/templates/stage-5.9-cleanup.md` now** (two-lens fan-out, `safe_to_apply` rubric).
 
-## Stage 6 — Hand off (no commit, no git writes)
+## Stage 6 — Hand off (no git writes unless `--commit`)
 
-`/sdlc` runs the full pipeline and then **stops at the edge of git**; the user reviews
-the validated working tree and commits it themselves. Do NOT run `git add`, `git commit`,
-`git checkout -b`, `git push`, `gh pr create`, or `/review` — leave the working tree exactly
-as the pipeline produced it.
+`/sdlc` **stops at the edge of git**; the user reviews the validated working tree and commits it.
+Do NOT run `git add`, `git commit`, `git checkout -b`, `git push`, `gh pr create`, or `/review`,
+and leave the tree as the pipeline produced it — except the one commit step: ON only via
+`pipeline.handoff.commit: true` or `--commit`, `--no-commit` always wins OFF. When OFF, or Stage 5
+is not green, or `pipeline.tasks.writer` is `"orchestrator"`, print one `commit: skipped (<reason>)`
+line; the template's last step holds the rest.
 
 **Read `skills/sdlc/templates/stage-6-handoff.md` now** and run it. It carries the secret
 scan, the diff report and suggested commit message, gotcha capture and the seam sentinel,
-the `TASKS.md` close-out and re-entry rows (reported, not written, under `pipeline.tasks.writer: "orchestrator"`), and
-the terminal state write.
+the `TASKS.md` close-out and re-entry rows (reported, not written, under `pipeline.tasks.writer: "orchestrator"`),
+the terminal state write, and the opt-in commit.
 
 ## Stage 7 — Report
 
@@ -260,7 +263,8 @@ did the work itself: after Stage 6's terminal write, write `run.json.data.degrad
 **Read `skills/sdlc/templates/stage-7-report.md` now** for the summary: branch, files changed,
 suggested commit message (no `Co-Authored-By` unless `coauthor_trailer` is literally `true`),
 eval / test / plan-check results, the always-printed `tasks:` line, and an explicit
-statement that **nothing was committed** — the next move is the user's.
+commit statement: the sha and "not pushed — the push is yours", or "nothing was committed — the
+next move is yours".
 
 ## Skill-repo mode (auto-detected)
 
@@ -285,5 +289,4 @@ every other stage runs unmodified.
   `skills/sdlc/templates/`; edit the template, never copy it into this file.
   Zero template duplication is the contract.
 - **Range accumulates in the tree.** A range runs the pipeline over each task
-  and leaves all changes uncommitted together; you choose how to slice the
-  commits when you review.
+  and leaves all changes in the tree (one commit under `--commit`).

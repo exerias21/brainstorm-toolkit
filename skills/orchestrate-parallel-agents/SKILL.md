@@ -27,8 +27,7 @@ relevant ones into every brief. This skill carries none of them.
 
 ## 1. When not to parallelise
 
-Check this first. Parallel work costs more tokens (each agent pays for its own context;
-several times one agent's cost) and moves the bottleneck to the
+Check this first. Parallel work costs several times one agent's tokens and moves the bottleneck to the
 one human who reviews everything. Do **not** parallelise when:
 
 - **One writer is enough.** The change is small, or one linear agent finishes it in a sitting.
@@ -114,9 +113,8 @@ A background subagent's permission prompts surface in your session; a headless r
 nobody to ask. Read `references/runners.md` before starting the first runner of a session.
 
 **Prefer `lanes.sh create` for every writer.** It bases the lane on the main worktree's HEAD
-and prints that sha (`base=`). The harness's `isolation: "worktree"` picks its own base, and
-in one measured case it handed a subagent a worktree 517 commits behind the branch
-tip, so all its work was wasted. If you do use `isolation: "worktree"`, put the
+and prints that sha (`base=`). The harness's `isolation: "worktree"` picks its own base; once
+it was 517 commits behind the tip and all the work was wasted. If you do use `isolation: "worktree"`, put the
 expected tip sha in the brief (the template has a slot) and make the agent's first step
 `git log --oneline -1`, stopping with `blocked` unless it matches.
 
@@ -262,6 +260,7 @@ the next `resume` asks the old session for a hand-off note, starts a fresh sessi
 it, and records its id; `resume --fresh` does it now. Re-use a warm runner for a series'
 next step (`resume --task <next>`). To rotate by hand, or to write a hand-off for a subagent lane,
 **read `references/handoff-note.md`**. Flags, and cron (never an in-session tick): `references/runners.md`.
+An overseer session above a cron tick **reads `references/overseer.md`** first.
 
 Pass `--task <id>` (the TASKS row or plan step) on `start` and whenever a runner moves to new
 work, so `bash scripts/runner.sh report` totals cost and denials by task. Never pipe
@@ -275,7 +274,7 @@ work, so `bash scripts/runner.sh report` totals cost and denials by task. Never 
    brief, a conflict, a worktree on the wrong base) and stops. It does not work around it.
 2. You resolve what a re-brief, a re-plan or a lease can resolve.
 3. A question for the human first goes to an advisor pass (the `question-advisor` agent, or
-   `skills/sdlc/templates/operator-gate.md` when the project enables it), which drops what the
+   `skills/sdlc/templates/operator-gate.md` unless the project turns it off), which drops what the
    code or the decision log already answers.
 4. What is left goes to the human, with the options and your recommendation. **Every
    permission denial goes here unchanged**: a runner's denied action is never handed to another

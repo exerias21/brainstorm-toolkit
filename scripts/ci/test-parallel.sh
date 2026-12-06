@@ -2152,9 +2152,9 @@ expect_rc "$RC" 1 "$OUT"
 [ "$(cat "$IT/.claude/parallel/queue.md")" = "q" ] || fail "queue.md was overwritten"
 ok
 
-CASE="tick-prompt template: every close-tasks.sh, lanes.sh, merge-queue.sh, lease.sh and runner.sh subcommand it cites appears in that script's usage"
+CASE="tick-prompt template: every close-tasks.sh, lanes.sh, merge-queue.sh, lease.sh, runner.sh and human-questions.sh subcommand it cites appears in that script's usage"
 TICKT="$PLUGIN_ROOT/skills/orchestrate-parallel-agents/references/tick-prompt.md"
-for sub in "close-tasks.sh next" "close-tasks.sh mark" "close-tasks.sh add" "lanes.sh create" "merge-queue.sh land" "lease.sh acquire" "lease.sh release" "runner.sh start" "runner.sh resume" "runner.sh status" "runner.sh tick"; do
+for sub in "close-tasks.sh next" "close-tasks.sh mark" "human-questions.sh add" "human-questions.sh list" "human-questions.sh due" "lanes.sh create" "merge-queue.sh land" "lease.sh acquire" "lease.sh release" "runner.sh start" "runner.sh resume" "runner.sh status" "runner.sh tick"; do
   grep -q "scripts/$sub" "$TICKT" || fail "template does not cite $sub"
   script="${sub% *}"; word="${sub#* }"
   run bash "$PLUGIN_ROOT/scripts/$script"
@@ -2162,7 +2162,7 @@ for sub in "close-tasks.sh next" "close-tasks.sh mark" "close-tasks.sh add" "lan
 done
 grep -o 'scripts/[a-z-]*\.sh [a-z-]*' "$TICKT" | sort -u | while read -r p w; do
   script="${p#scripts/}"
-  case "$script" in close-tasks.sh|lanes.sh|merge-queue.sh|lease.sh|runner.sh|loop-runner.sh) ;; *) echo "unexpected script $script" >&2; exit 1 ;; esac
+  case "$script" in close-tasks.sh|lanes.sh|merge-queue.sh|lease.sh|runner.sh|loop-runner.sh|human-questions.sh) ;; *) echo "unexpected script $script" >&2; exit 1 ;; esac
   [ -f "$PLUGIN_ROOT/$p" ] || { echo "missing $p" >&2; exit 1; }
 done || fail "the template cites a script that does not exist"
 ok

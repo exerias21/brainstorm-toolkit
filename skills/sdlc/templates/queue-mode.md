@@ -12,8 +12,9 @@ pipeline.tasks.writer to "self"`: the re-scan reads rows this mode never marks o
 `--queue` runs the pipeline over the pending backlog and **re-scans between items**,
 so work appended *during* the run (a `/sdlc-status`-drafted fix, a brainstorm follow-up)
 joins the loop — that re-scan is what makes it a loop rather than a fixed batch.
-**No git writes** (it's `/sdlc`): the whole loop leaves validated changes in
-your tree for you to commit; it never opens a PR. The loop itself is
+**No git writes unless `--commit` (or `pipeline.handoff.commit`) is on** (it's `/sdlc`): then each
+item makes one local commit after it is green (Stage 6's commit step, never a push); otherwise
+the whole loop leaves validated changes in your tree for you to commit. It never opens a PR. The loop itself is
 **prose-orchestrated** — one pipeline run per item; the selection, re-scan, and stop
 conditions are here.
 

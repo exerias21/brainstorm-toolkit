@@ -7,7 +7,7 @@ description: >
   lanes, runners, leases, envelopes), not recalled. Use when the user says "write a handoff",
   "I'm clearing this session", "hand this off", "/session-handoff", "wrap up for the next
   session", or before a long session ends.
-argument-hint: "[--review] [--out <path>]"
+argument-hint: "[--review] [--overseer] [--out <path>]"
 metadata:
   brainstorm-toolkit-applies-to: claude copilot codex
 ---
@@ -38,7 +38,7 @@ lacks:
 | Runners | `bash scripts/runner.sh report` | calls, cost, denials per runner and per task |
 | Leases | `bash scripts/lease.sh list` | anything still held |
 | Background jobs | the session's running background tasks; cron jobs the session armed | what will still fire after the clear |
-| Human decisions | the project's questions file (e.g. `HUMAN.md`) | still open |
+| Human decisions | `HUMAN.md`: `bash scripts/human-questions.sh list` | still open |
 
 Anything you cannot measure, mark **unverified** rather than dropping or asserting it.
 
@@ -84,6 +84,19 @@ this session's driver with the previous one, from measurements, not impressions:
   races, load-related test failures; which were fixed and which still bite.
 - **Keep / change:** two or three concrete changes for the next session, each tied to a
   measured cause.
+
+## 3b. `--overseer`: rotate the overseer without losing its name
+
+When the session being cleared is the overseer, after the note is written run
+`bash scripts/handoff-state.sh overseer-mark --note <path>`. It records the note and the name from
+`pipeline.loop.overseer`; stop and report if it exits non-zero. Then print the rotation advice:
+
+- run a bare `/clear` in this session: it keeps the session name, and the SessionStart hook points
+  the fresh context at the note; or
+- close this session and start `claude -n <name> "<paste-ready prompt>"`, with the name the marker
+  holds (skip this option when the name is empty).
+
+On Copilot and Codex there is no such hook and no `claude -n`: print the hand-off only.
 
 ## 4. Before you finish
 

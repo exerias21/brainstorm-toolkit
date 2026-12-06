@@ -13,7 +13,7 @@
 #                       (the path Codex CLI scans per its 2026 Agent Skills spec).
 #   --force             Overwrite plugin assets (skills, agents, scripts).
 #                       Does NOT overwrite user-customized files
-#                       (AGENTS.md, CLAUDE.md, TASKS.md, .claude/project.json) —
+#                       (AGENTS.md, CLAUDE.md, TASKS.md, DECISIONS.md, HUMAN.md, .claude/project.json) —
 #                       those are skip-on-exist regardless of this flag, since
 #                       --force is meant to refresh plugin content, not blow
 #                       away consumer edits. Default: skip-if-exists for everything.
@@ -425,13 +425,27 @@ else
   echo "  wrote: $TARGET/CLAUDE.md (copy of AGENTS.md — keep them in sync)"
 fi
 
-# 6. TASKS.md
+# 6. TASKS.md, DECISIONS.md and HUMAN.md
 # Also user content; skip-on-exist regardless of --force.
-echo "[6/7] TASKS.md"
+echo "[6/7] TASKS.md / DECISIONS.md / HUMAN.md"
 if [[ -f "$TARGET/TASKS.md" ]]; then
   echo "  skip: TASKS.md already present (user content; not overwritten)"
 else
   copy_if_new "$PLUGIN_ROOT/templates/TASKS.md.template" "$TARGET/TASKS.md"
+fi
+
+# DECISIONS.md: header-only decision log. `init` never touches an existing file.
+if [[ -f "$TARGET/DECISIONS.md" ]]; then
+  echo "  skip: DECISIONS.md already present (user content; not overwritten)"
+else
+  bash "$PLUGIN_ROOT/scripts/record-decision.sh" init --file "$TARGET/DECISIONS.md" | sed 's/^/  /'
+fi
+
+# HUMAN.md: header-only open-question log. `init` never touches an existing file.
+if [[ -f "$TARGET/HUMAN.md" ]]; then
+  echo "  skip: HUMAN.md already present (user content; not overwritten)"
+else
+  bash "$PLUGIN_ROOT/scripts/human-questions.sh" init --file "$TARGET/HUMAN.md" | sed 's/^/  /'
 fi
 
 # CHEATSHEET.md — printable one-pager. Skip-on-exist regardless of --force,
@@ -851,6 +865,45 @@ install_reseed_hook_claude() {
   fi
 }
 
+# Install the Claude SessionStart overseer hand-off hook (matcher startup|clear). Same shape
+# as the reseed hook; its command carries no arguments so the global installer's
+# basename-based dedup and uninstall keep working. Idempotent by command string.
+install_overseer_hook_claude() {
+  local settings="$TARGET/.claude/settings.json"
+  local cmd
+  if [[ "$COPY_SCRIPTS" -eq 1 ]]; then
+    cmd="bash scripts/hooks/overseer-handoff.sh"
+  else
+    local hook_path_escaped
+    printf -v hook_path_escaped '%q' "$PLUGIN_ROOT/scripts/hooks/overseer-handoff.sh"
+    cmd="bash $hook_path_escaped"
+  fi
+  if ! command -v jq >/dev/null 2>&1; then
+    hook_merge_py "$settings" "SessionStart" "$cmd" "Claude SessionStart overseer hand-off hook" --matcher "startup|clear" || return 1
+    return
+  fi
+  mkdir -p "$(dirname "$settings")"
+  [[ -f "$settings" ]] || echo '{}' > "$settings"
+  if jq -e --arg cmd "$cmd" '
+        any(.hooks.SessionStart[]?.hooks[]?; .command == $cmd)
+      ' "$settings" >/dev/null 2>&1; then
+    echo "  skip: Claude SessionStart overseer hand-off hook already wired ($cmd)"
+    return
+  fi
+  local tmp; tmp="$(mktemp)"
+  if jq --arg cmd "$cmd" '
+    .hooks //= {} |
+    .hooks.SessionStart //= [] |
+    .hooks.SessionStart += [{ "matcher": "startup|clear", "hooks": [{ "type": "command", "command": $cmd }] }]
+  ' "$settings" > "$tmp" && mv "$tmp" "$settings"; then
+    echo "  wrote: $settings (added SessionStart overseer hand-off hook)"
+  else
+    rm -f "$tmp"
+    echo "  error: failed to update $settings with Claude SessionStart overseer hand-off hook" >&2
+    return 1
+  fi
+}
+
 echo "[gitignore]"
 # Only the pure machine-state entries -- run-local scratch that is never useful in
 # history, regardless of team choice. .claude/project.json, TASKS.md and plans/ are
@@ -874,6 +927,8 @@ if [[ "$INSTALL_HOOKS" -eq 1 ]]; then
     install_stop_hook_claude
     echo "[hooks] Claude SessionStart reseed hook"
     install_reseed_hook_claude
+    echo "[hooks] Claude SessionStart overseer hand-off hook"
+    install_overseer_hook_claude
     install_stop_hook_claude run-cost-report.sh run-cost-report
     # stop-gate.sh runs the project's test.unit suite inline (up to 300s by its
     # own internal default/pipeline.stop_gate_timeout) before deciding whether

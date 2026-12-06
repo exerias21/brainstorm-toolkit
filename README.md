@@ -30,7 +30,7 @@ Five steps from nothing to a first validated change. Details for each are furthe
    `.claude/project.json` and `GOTCHAS.md`. Every `project.json` key is optional.
 3. **Plan, then build in a fresh session:** `/brainstorm <idea>` writes a plan and tagged
    `TASKS.md` rows; start a new session and run `/sdlc <plan>`. It hands back a validated
-   working tree and never commits. For a small, bounded change use `/task <description>`.
+   working tree and commits only if you pass `--commit`. For a small, bounded change use `/task <description>`.
 4. **Check where things stand:** `/sdlc-status` shows the queue, the active task and any
    stalled run.
 5. **Optional, parallel agents (Claude Code):** run `/repo-onboarding --parallel` once. It asks
@@ -101,8 +101,8 @@ install.
 
 Brackets are opt-in. Stage 3 runs only with `eval.runner` and is skipped in skill repos.
 
-**It does no git writes.** No commit, no branch, no push, no PR, at any stage. It hands back a
-validated working tree and a suggested commit message; you decide what to commit and when.
+**It does no git writes unless you pass `--commit` (or set `pipeline.handoff.commit`); even then it is one local commit, never a push.** No branch, no push, no PR, at any stage. By default it hands back a
+validated working tree and a one-line suggested commit message; you decide what to commit and when.
 That is the whole design: full pipeline discipline on work you still review yourself, which is
 what makes it safe to point at a branch that already has an open PR.
 
@@ -120,17 +120,18 @@ what makes it safe to point at a branch that already has an open PR.
 | 5.7 / 5.8 Review, fix | Opt-in via `pipeline.review_fix.enabled`. Lens reviewers run on `models.code_review`; only `auto_fixable` findings are fixed. |
 | 5.9 Cleanup | Opt-in quality pass. |
 | 6 Hand-off | Secret scan, diff, a suggested commit message (with a `Co-Authored-By` trailer only when `coauthor_trailer` is `true`), `TASKS.md` close-out through `scripts/close-tasks.sh` (`pipeline.tasks.close_in_place` keeps closed rows on their lines), regenerated `ACTION_ITEMS.md` when action items are enabled, a decisions log, and gotcha capture with the `Next:` seam. |
-| 7 Report | Files changed, suggested commit message, validation verdicts, the `tasks: N closed` line, and anything left open. Nothing was committed. |
+| 7 Report | Files changed, suggested commit message, validation verdicts, the `tasks: N closed` line, and anything left open. The commit sha ("not pushed"), or a note that nothing was committed. |
 
 **Flags:**
 
 | Flag | Effect |
 |---|---|
 | `--resume` | Pick up a paused or failed prior run from its state envelope, keyed on the resolved slug |
-| `--queue [N]` | Attended backlog loop: works pending `TASKS.md` rows by priority (from the now wave when action items are enabled), re-scans between items so work added mid-run joins, and parks on anything paused or on an empty now wave. Still no git writes |
+| `--queue [N]` | Attended backlog loop: works pending `TASKS.md` rows by priority (from the now wave when action items are enabled), re-scans between items so work added mid-run joins, and parks on anything paused or on an empty now wave. Git writes follow `--commit` only |
 | `--no-scope-gate` | Run the whole plan in one go instead of its lowest open phase |
 | `--no-review` | Force the review stage off for this run, whatever the config says |
 | `--cleanup` / `--no-cleanup` | Force the cleanup stage on or off for this run |
+| `--commit` / `--no-commit` | Make one local commit of this run's own files after a green run (or not); the default is `pipeline.handoff.commit` (off). Never pushes; `--no-commit` always wins |
 
 **No flag picks a model.** Every tier is a key in `.claude/project.json`: `models.implement`
 for the implementer, `models.code_review` for the reviewer, one key per role. The recommended
@@ -185,7 +186,7 @@ Or in plain text:
           └──► /sdlc <plan>  ──► full ────────┘
                     scope gate → sanity → implement → evals → validate
                     → [review → fix] → hand-off
-                    (no git writes; it hands you a validated tree)
+                    (no git writes unless `--commit`; it hands you a validated tree)
 
    Anytime:
      /sdlc-status   — queue readout, waves line, --reconcile for drift
@@ -276,7 +277,7 @@ bash ~/brainstorm-toolkit/setup.sh --target . --tools both
 - `skills/*` → `<target>/.claude/skills/<name>/` (Claude), `<target>/.github/skills/<name>/` (Copilot), and `<target>/.agents/skills/<name>/` (Codex), for skills whose `metadata.brainstorm-toolkit-applies-to` includes that tool. When a Copilot-optimized override exists in `copilot/skills/<name>/`, that version is installed for Copilot instead of the canonical one; Codex prefers a `codex/skills/<name>/` override, then the Copilot overlay, then the canonical. The full skill directory is copied so bundled scripts, assets, and references stay available.
 - Some Copilot-distributed skills are intentionally **manual-only** and set `disable-model-invocation: true`, which keeps them available as slash commands without making them auto-load on semantic matching.
 - Legacy `.github/prompts/*.prompt.md` files from older installs are removed during Copilot installs so the workspace stops advertising prompt-file shims.
-- `agents/*` → `<target>/.claude/agents/` (Claude-only helper agents, including `question-advisor`; VS Code can also discover Claude-format agents from `.claude/agents/` when needed).
+- `agents/*` → `<target>/.claude/agents/` (Claude-only helper agents, including `question-advisor` and `next-work-advisor`; VS Code can also discover Claude-format agents from `.claude/agents/` when needed).
 - `scripts/*` → `<target>/scripts/`, except `scripts/ci/` and `scripts/sync-global.sh` (plugin-repo-only tooling with no use in a consumer — excluded from the copy itself, so a consumer's own pre-existing `scripts/ci/` is never touched).
 - `.gitignore` gains only the toolkit's pure **machine-state** paths, unconditionally:
   `.claude/pipeline/`, `.claude/.next-action`, `.claude/.auto-continue-hops`,
@@ -299,7 +300,7 @@ It also wires these hooks (skip with `--no-hooks`; the Claude-plugin install in 
 - a **Stop** hook running `scripts/hooks/next-action.sh`, which surfaces the `.next-action` seam as `Next: <command>` (Claude `.claude/settings.json`, Copilot `.github/hooks/`, Codex `.codex/hooks.json`);
 - a **model-cap** hook running `scripts/hooks/enforce-model-cap.sh` on Claude's `PreToolUse` for the Agent tool. Inert until `.claude/project.json` sets `pipeline.enforce_cap: true`; then a sub-agent dispatch above `models.cap` is rewritten to the cap (reviewer dispatches, prefixed `review:`, are exempt) and you see each rewrite as a system message. Makes the cap deterministic instead of prose-enforced.
 - an **ask-gate** hook running `scripts/hooks/ask-gate.sh` on Claude's `PreToolUse` for the question tool (`AskUserQuestion`). Inert until `.claude/project.json` sets `pipeline.question_advisor.gate: true`; then a question the `question-advisor` agent did not approve (recorded by `scripts/question-advice.sh approve`) is denied. Covers the question tool only, not a question typed as plain text, and the file `.claude/pipeline/_advice/off` lets everything through. With `pipeline.question_advisor.enabled: true` alone, `skills/sdlc/templates/operator-gate.md` is the whole control (the only one on Copilot and Codex).
-- a **reseed** hook running `scripts/hooks/reseed-context.sh`, wired as Claude `SessionStart` (matcher `compact|clear`) and Codex `PostCompact`. It re-points the session at the loop's on-disk state after a compaction, so long `--queue` runs survive auto-compaction. Merged into existing hook config with `jq` and deduped by command string, so re-running is idempotent; without `jq` installed setup skips it and prints the entry to add by hand.
+- a **reseed** hook running `scripts/hooks/reseed-context.sh`, wired as Claude `SessionStart` (matcher `compact|clear`; a second `startup|clear` entry runs `overseer-handoff.sh`, which carries an overseer session's name across a rotation) and Codex `PostCompact`. It re-points the session at the loop's on-disk state after a compaction, so long `--queue` runs survive auto-compaction. Merged into existing hook config with `jq` and deduped by command string, so re-running is idempotent; without `jq` installed setup skips it and prints the entry to add by hand.
 - a **stop-gate** hook running `scripts/hooks/stop-gate.sh` on Claude and Codex `Stop` (Copilot gets no wiring). Inert until `.claude/project.json` sets `pipeline.stop_gate: "tests"`; then, while an `/sdlc` run's envelope is `in_progress`, a red `test.unit` blocks the Stop event (`decision: block`) instead of letting the run hand off silently red, bounded by `pipeline.loop.max_hops` consecutive failures. Stands down (no output) for `stop_hook_active` or a pending `.next-action` sentinel so it is never a second blocker — see `docs/SEAM.md`.
 - a **cost-report** hook running `scripts/hooks/run-cost-report.sh` on Claude `Stop` (and Codex `Stop`). When an `/sdlc` run reaches a terminal state (complete/failed/paused) it prints turns, average and peak context, cache-read total and a rough spend figure — once per run, as a `systemMessage`, so it costs zero model tokens. Silence it with `pipeline.context.cost_report: "off"`.
 
@@ -464,11 +465,12 @@ by a live-data check. Total cost: ~240k tokens across 3 passes, each 1–6 minut
 - **`scripts/runner.sh`:** managed headless runners: `start` / `resume` / `rotate` / `status` a named `claude -p --output-format json` worker, storing its `session_id` and resuming it per task. Rotates to a fresh session with a hand-off note when the last turn's context passes `--rotate-at` (default 350k). Requires an explicit `--allowed-tools`; permission denials exit 3 for the orchestrator to take to a human (do not pipe it, or the 3 is lost). `--task <id>` tags each call with its work item and `report [--json]` totals calls, cost, context and denials by runner and by task from the `events.jsonl` files. `check-allowlist [LIST]` checks an allowlist (the configured one by default) without calling claude: exit 0 clean, 2 when a pattern can never match. State in `.claude/parallel/runners/<name>/`. Covered by `scripts/ci/test-parallel.sh` with a fake `claude`.
 - **`scripts/hooks/next-action.sh`:** the Stop hook behind the `.next-action` seam. Reads the sentinel once, prints `Next: <command>`, deletes it. With `pipeline.loop.auto_continue: true` it instead **executes** a single non-`confirm` entry (`decision: block`), bounded by `pipeline.loop.max_hops`. See `docs/SEAM.md`.
 - **`scripts/sync-global.sh`:** shell installer for machines without the plugin route (see *Install → Option C*). Copies every skill and agent into `~/.claude/`, installs a runtime root at `~/.claude/brainstorm-toolkit/` (scripts, templates, `INSTALL.json`) and merges every hook from `hooks/hooks.json` into `settings.json` with absolute paths. `--dry-run` previews, `--status` reports, `--uninstall` reverses. Copies rather than symlinks, so re-run it after each `git pull`.
-- **`scripts/hooks/reseed-context.sh`:** installed as a Claude `SessionStart` hook (matcher `compact|clear`) and a Codex `PostCompact` hook. After a compaction or clear it re-points the orchestrator at the loop's durable on-disk state (pipeline envelope + sentinel), so auto-compaction stays lossless for a long `--queue` run.
+- **`scripts/hooks/reseed-context.sh`:** installed as a Claude `SessionStart` hook (matcher `compact|clear`, plus the `startup|clear` overseer hand-off hook) and a Codex `PostCompact` hook. After a compaction or clear it re-points the orchestrator at the loop's durable on-disk state (pipeline envelope + sentinel), so auto-compaction stays lossless for a long `--queue` run.
 - **`scripts/plan-refs.sh`:** deterministic detector for plan/task references written into code (`plans/<file>.md`, `TASKS.md:N`, `task-N`, brainstorm/plan slugs). `scan --base <commit> [--slug <slug>]` reads only added lines (diff plus untracked files) in code files and prints `{hits[], scanned_files}`; read-only, always exits 0. `/sdlc` Stage 5 runs it and routes every hit into the fix loop. Covered by `scripts/ci/test-hooks.sh`.
 - **`scripts/protect-tests.sh`:** test-immutability detector (`arm` / `verify` / `disarm`). Records a test file's sha256 into the run envelope's `data.protected_tests` at the red stage and re-checks it at close-out, so a test silently rewritten to make the implementation pass is caught. Takes `--slug <name>` to address one envelope directly instead of falling back to the most recent in-progress one. A plain CLI, not a wired hook — a `PreToolUse` matcher is routable around via `sed -i`; see `docs/ENFORCEMENT.md`. Covered by `scripts/ci/test-hooks.sh`.
 - **`scripts/hooks/run-cost-report.sh`:** Claude/Codex `Stop` hook. Prints turns, average and peak context, cache reads and a rough spend figure once per run when an `/sdlc` envelope reaches a terminal status, and persists it to `run.json.data.cost`. `systemMessage` only — zero model tokens. Off with `pipeline.context.cost_report: "off"`.
 - **`scripts/record-decision.sh`:** appends a decision record from `/sdlc` Stage 6 hand-off.
+- **`scripts/human-questions.sh`:** owns `HUMAN.md`, the open-question log. `add` is idempotent on the question text, `list [--json]` shows open entries, `answer` records the reply in `DECISIONS.md` through `record-decision.sh` and removes the entry, `close` does the same for a question answered elsewhere, `due --hours N [--mark]` times the sweep. `init` never touches an existing file.
 - **`scripts/py.sh`:** resolves this machine's Python interpreter (`python3` / `python` / `py`, or the `python` key in `.claude/project.json`) so every shipped Python invocation works on Windows and POSIX alike. `--print` shows the resolved interpreter.
 - **`scripts/token-audit.py`:** audits where a Claude Code session's tokens actually went. Reads the local transcript store (`~/.claude/projects/**`, read-only, stdlib only, no network) and reports the main-thread vs sub-agent split, per-model-tier cost, a context-drag verdict, and the most expensive sub-agents. `--check-cap sonnet` asserts no sub-agent exceeded a tier and names the reviewer axis when it is the cause.
 

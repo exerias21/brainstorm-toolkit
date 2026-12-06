@@ -213,7 +213,7 @@ when the plan has no such section.
 }
 ```
 
-**`files_changed` rule** (applied once, after the single-agent write or after 2c converge; Copilot/Codex apply it to their own edits). Start from git's change set — `git status --porcelain -z --untracked-files=all`, excluding `.claude/pipeline/` — not from what agents reported, because an edit an agent forgets to report must still reach the hand-off. Then: drop any path in `git diff --name-only <base_commit> HEAD` (this run never commits, so another session did) unless an agent reported editing it; for each `data.dirty_at_start` path, compute its current state the way the snapshot did (`git hash-object`, or `"deleted"` when absent) and drop it when equal to the recorded value. A changed one stays with `"shared": true`, because this run edited a file that already held another session's changes. Every remaining path an agent did not report stays, flagged `"unreported": true`, and the hand-off prints one warning line per such path: it is either an agent's unreported edit or a file another session dirtied after the run started, and only the user can tell which.
+**`files_changed` rule** (applied once, after the single-agent write or after 2c converge; Copilot/Codex apply it to their own edits). Start from git's change set — `git status --porcelain -z --untracked-files=all`, excluding `.claude/pipeline/` — not from what agents reported, because an edit an agent forgets to report must still reach the hand-off. Then: drop any path in `git diff --name-only <base_commit> HEAD` (this run commits only at Stage 6, after this rule ran, so another session did) unless an agent reported editing it; for each `data.dirty_at_start` path, compute its current state the way the snapshot did (`git hash-object`, or `"deleted"` when absent) and drop it when equal to the recorded value. A changed one stays with `"shared": true`, because this run edited a file that already held another session's changes. Every remaining path an agent did not report stays, flagged `"unreported": true`, and the hand-off prints one warning line per such path: it is either an agent's unreported edit or a file another session dirtied after the run started, and only the user can tell which.
 
 `data.dispatch` is Claude only: the implement agent's id and tier from the dispatch result, written by the orchestrator. The file's existence proves nothing (the orchestrator writes it); `dispatch` is the evidence an agent ran. Absent on Copilot/Codex.
 
@@ -315,6 +315,7 @@ still gates. Both arrays are absent, same as standard mode, when there was no pl
   "committed": false,
   "suggested_commit_msg": "feat: add orders endpoint",
   "data": {
+    "commit": {"requested": false, "reason": "not requested"},
     "shared": [],
     "tasks": {},
     "tasks_report": {"close": [], "add": []},
@@ -326,8 +327,12 @@ still gates. Both arrays are absent, same as standard mode, when there was no pl
   }
 }
 ```
-`/sdlc` does no git writes; it records what it would commit and leaves
-the tree for the user. `committed` is always `false`.
+`/sdlc` does no git writes unless `--commit` (or `pipeline.handoff.commit`) is on; it records what it
+would commit and leaves the tree for the user. `committed` is `false` unless Stage 6's commit step made
+the one local commit, and then `commit_sha` holds its sha. `data.commit` is `{requested, reason}`:
+`requested` is the resolved on/off, `reason` why no commit was made (`not requested`, a gate, or a
+refusal naming the dirty paths) and empty when one was. `suggested_commit_msg` is one line, at most 72
+characters. Never pushed.
 
 `data.tasks` is the close script's output object — shape in the `data.tasks.resolved` row above.
 `data.shared` lists the `files_changed` paths flagged `shared`; they stay in `files_changed` and are printed apart, to be staged by hunk. `data.unreported` lists the paths flagged `unreported`, printed with a warning and left out of the suggested `git add`.

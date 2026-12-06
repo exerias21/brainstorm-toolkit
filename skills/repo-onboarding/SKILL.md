@@ -2,7 +2,7 @@
 name: repo-onboarding
 description: >
   Inspect a repository and generate the cross-tool contract files this toolkit's
-  skills rely on: AGENTS.md, TASKS.md, .claude/project.json, and GOTCHAS.md. Use
+  skills rely on: AGENTS.md, TASKS.md, DECISIONS.md, HUMAN.md, .claude/project.json, and GOTCHAS.md. Use
   when onboarding a new repo to the workflow toolkit, when the user says "set up
   this repo for the toolkit", "generate AGENTS.md", "create project.json", or asks
   how the codebase is laid out, or when /onboard, /discovery, /codelearn, or
@@ -24,6 +24,8 @@ extras are installed) should work with no further setup.
 Produces (or offers to produce):
 - `AGENTS.md` (at repo root) — architecture summary + agent conventions (absorbs /codelearn)
 - `TASKS.md` (at repo root) — empty task queue from template
+- `DECISIONS.md` (at repo root) — header-only decision log, written by `scripts/record-decision.sh init`
+- `HUMAN.md` (at repo root) — header-only open-question log, written by `scripts/human-questions.sh init`
 - `.claude/project.json` — the runner config contract
 - `GOTCHAS.md` (at repo root) — empty template if missing
 - A short report of what was detected and what was left blank
@@ -124,7 +126,7 @@ gracefully — that's better than a wrong command.
 
 **Interactive sessions only.** When there is nobody to answer — a headless `claude -p`
 run, a CI job, any non-interactive invocation — **do not ask and do not stop.** Take each
-row's documented default (`models.implement: "sonnet"`, review off, no `models.cap`, `coauthor_trailer: false`,
+row's documented default (`models.implement: "sonnet"`, review off, no `models.cap`, `coauthor_trailer: false`, `pipeline.handoff.commit: false`,
 `stack.*` as detected or omitted, the full default `.gitignore` set with no extra paths, no `autoCompactWindow`), then go straight to Steps 4–5 so the repo is actually
 onboarded, naming every assumed value in the Step 6 report so it is one edit to correct.
 
@@ -162,7 +164,7 @@ per the rule at the top of this step.
 **Read `skills/repo-onboarding/references/step-3-choices.md` now**: one batch, one question per
 key, recommended default first, via the host's interactive question UI when it has one. It covers
 `models.implement`, the Review→Fix stage and `models.code_review`, `models.cap`, `models.sanity`,
-review lenses, `stack.*`, the `.gitignore` selection, `coauthor_trailer` and `autoCompactWindow`,
+review lenses, `stack.*`, the `.gitignore` selection, `coauthor_trailer`, `pipeline.handoff.commit` (commit each green `/sdlc` run; recommended `no`) and `autoCompactWindow`,
 plus the note that `models.cap` is a ceiling, never a target. Step 5 writes exactly what these
 answers chose.
 
@@ -186,7 +188,8 @@ writing nothing is a failed onboarding, not a cautious one:
 1. Write `.claude/project.json` (create `.claude/` if missing).
 2. Write `AGENTS.md` at repo root. If `CLAUDE.md` is also missing, **copy** it — never symlink, matching `setup.sh` (WSL/NTFS and Windows git both struggle with symlinks). Keep the two in sync.
 3. If no `TASKS.md`, copy `templates/TASKS.md.template` to repo root.
-4. If no `GOTCHAS.md` at repo root, create one from `examples/GOTCHAS.md.example`.
+4. If no `DECISIONS.md` at repo root, run `bash scripts/record-decision.sh init` (never overwrites). Likewise for `HUMAN.md`: `bash scripts/human-questions.sh init`.
+4b. If no `GOTCHAS.md` at repo root, create one from `examples/GOTCHAS.md.example`.
 5. **Update `.gitignore`.** The toolkit's working files are *local* working
    files — they churn every run, they are personal to whoever is driving, and
    they are a merge-conflict magnet in any repo with more than one contributor.
@@ -252,6 +255,7 @@ Steps 1-5 and runs just this step), and `scripts/lanes.sh` resolves. Otherwise s
 
 Report what was written and suggest next steps:
    - When Step 5.6 was declined or skipped as headless: "Set up parallel agents later with `/repo-onboarding --parallel`."
+   - Name `DECISIONS.md` and `HUMAN.md` among the files written (or "already present"); record choices with `bash scripts/record-decision.sh add`.
    - "Run the configured `test.unit` command (or `/test-check` if installed) to see which steps run."
    - "Start a new feature with `/brainstorm [topic]` or `/task <description>`."
    - "See current work queue with `/sdlc-status`."

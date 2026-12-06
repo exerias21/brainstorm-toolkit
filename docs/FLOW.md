@@ -45,7 +45,7 @@ flowchart TD
       S57 -.->|"opt-in"| S59["5.9 · Cleanup pass (over-engineering + docstring-currency, opt-in)"]
     end
 
-    PIPE --> HO["Stage 6 hand-off: validated working tree — you commit (no git writes)"]
+    PIPE --> HO["Stage 6 hand-off: validated working tree — you commit (no git writes unless --commit)"]
     TASK --> DONE["row closed in TASKS.md"]
 ```
 
@@ -61,7 +61,7 @@ structural checks. No flag.
 | `/sdlc <plan \| task-id \| range \| desc>` | plan, task(s), or ask | full pipeline → **validated tree you commit** | full discipline on work you'll review + commit yourself (e.g. onto an open PR branch); `/sdlc 1-5` runs a queue |
 
 `/sdlc` is the only pipeline skill — it runs every stage and then **stops at the edge of git**,
-handing you a validated working tree. It never commits, branches, pushes, or opens a PR. Ideate
+handing you a validated working tree. It commits only under `--commit` (one local commit), and never branches, pushes, or opens a PR. Ideate
 first with `/brainstorm` (which asks clarifying questions when the seed is ambiguous) or
 `/brainstorm-team` (multi-agent product research).
 

@@ -22,12 +22,16 @@
 # the file is the contract, greppable and diffable, and a script emits the JSON
 # view. `record-decision.sh json` is that view.
 #
-# Four subcommands:
+# Five subcommands:
 #
 #   record-decision.sh add --title T --why W [--rejected R] [--evidence E]
 #                          [--slug S] [--file DECISIONS.md] [--dry-run]
 #     Appends one block. Idempotent on --title: re-adding an existing title is a
 #     no-op (exit 0), so a re-run of a stage cannot double-write.
+#
+#   record-decision.sh init [--file DECISIONS.md]
+#     Writes the header-only file when it is absent. When it exists, prints "exists"
+#     and changes nothing. Exit 0 both ways.
 #
 #   record-decision.sh json [--file DECISIONS.md]
 #     Read-only. Emits {schema, decisions:[{date,title,slug,rejected,why,evidence}]}.
@@ -55,7 +59,7 @@ if [ -z "$PY" ]; then
 fi
 
 usage() {
-  sed -n '25,45p' "$0" | sed 's/^# \{0,1\}//'
+  sed -n '25,49p' "$0" | sed 's/^# \{0,1\}//'
 }
 
 [ $# -ge 1 ] || { usage; exit 2; }
@@ -154,6 +158,15 @@ def write_atomic(p, content):
             pass
         print(f"error: could not write {p}: {e}", file=sys.stderr)
         raise SystemExit(1)
+
+
+if sub == "init":
+    if os.path.exists(path):
+        print(f"exists: {path}")
+    else:
+        write_atomic(path, HEADER)
+        print(f"created: {path}")
+    raise SystemExit(0)
 
 
 def make_block(date, title, why, rejected, evidence, slug):
@@ -309,7 +322,7 @@ print(f"recorded: {title}  -> {path}")
 PYEOF
 
 case "$SUBCMD" in
-  add|json|harvest|prune) ;;
+  add|init|json|harvest|prune) ;;
   *) usage; exit 2 ;;
 esac
 

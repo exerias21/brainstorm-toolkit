@@ -2,8 +2,8 @@
 
 Loaded by `skills/sdlc/SKILL.md` Stage 7 after the degrade check and stage table are printed.
 
-Summarize: branch the changes are sitting on (uncommitted), files changed,
-suggested commit message, eval pass/fail (or "skipped — no test surface"),
+Summarize: branch the changes are sitting on, files changed,
+suggested commit message (one line), eval pass/fail (or "skipped — no test surface"),
 test-check summary, the Stage 5 plan check — requirements verdict plus the
 flow trace and whether it was witnessed or advisory (or "skipped — no plan target")
 — and anything left open. **Always print `tasks: N closed, M moved (K matched)`** from
@@ -21,5 +21,6 @@ If the delivered diff departs from the plan (a step skipped,
 reordered, or solved differently), say where and why in one line each — the
 `plan-conformance-validator`'s
 partial/missing rows are the source. Check `coauthor_trailer` in `.claude/project.json`: unless it is literally `true`, the suggested
-commit message contains no `Co-Authored-By` (or other attribution) line — strip one if present. Make it explicit that **nothing was committed** — the next
-move is yours.
+commit message contains no `Co-Authored-By` (or other attribution) line — strip one if present. Print the commit outcome from `handoff.json` `committed`: when true, the commit sha and "not pushed
+— the push is yours"; when false, "nothing was committed — the next move is yours" (and any
+`data.commit` refusal or skip line).

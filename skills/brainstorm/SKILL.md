@@ -43,9 +43,9 @@ Recommended: <planner> — switch before the clarifying rounds if you aren't on 
 
 ### Step 1: Understand the Seed
 
-**Operator questions (opt-in).** When `pipeline.question_advisor.enabled` is `true`, **read
+**Operator questions.** Unless `pipeline.question_advisor.enabled` is `false`, **read
 `skills/sdlc/templates/operator-gate.md` now** and run it before asking the operator anything
-in any step. Otherwise never open it.
+in any step. When it is `false`, never open it.
 
 Start by understanding what the user wants to explore. If they gave a topic with `/brainstorm`,
 use that as the seed. Otherwise, ask.
@@ -271,11 +271,10 @@ now** and print its one-line `plan size:` estimate; recommend a split only for i
 
 ### Step 8: Continue the flow
 
-Default posture: keep the momentum — continue into the delivery pipeline rather than
-stopping at the plan.
+Keep the momentum: continue into the delivery pipeline rather than stopping at the plan.
 
 **Step 8.0 — confirm the plan file exists before routing.** There is no plan mode
-to exit (Step 0), so this is a one-line check rather than a state transition:
+to exit (Step 0), so this is a one-line check:
 `plans/brainstorm-<topic-slug>.md` (or `docs/plans/<topic-slug>.md` in a skill repo — same
 detection as Step 6) must exist at the repo root — Step 6 wrote it.
 Do not proceed to routing or the sentinel until it does; a sentinel pointing at a
@@ -287,16 +286,15 @@ changed-files target `.claude/skills/**` (or `.github/skills/**`,
 copies — **do NOT route it through this consumer repo's `/sdlc`.** Those edits
 belong in the **canonical brainstorm-toolkit repo**, then get re-installed.
 Suppress the auto-pipeline sentinel and emit instead:
-`Next: file this upstream in the brainstorm-toolkit repo (these are vendored
-skill copies; editing them here diverges from canonical).` (A *new app feature*
-proceeds normally below.)
+`Next: file this upstream in the brainstorm-toolkit repo (vendored skill copies;
+editing them here diverges from canonical).` (A new feature proceeds below.)
 
-**Then — does an orchestrator run this repo's work?** When `pipeline.handoff.route` is `"queue"`,
+**Does an orchestrator run this repo's work?** When `pipeline.handoff.route` is `"queue"`,
 or `"auto"` (the default) and `.claude/parallel/queue.md` exists, **read
 `skills/brainstorm/templates/step-8-queue.md` now** and run it instead of the `/sdlc` hand-off.
 
 **Otherwise the next command is `/sdlc`** — it runs the full pipeline and hands back
-validated changes with **no git writes**, so it is safe to take without asking.
+validated changes with **no git writes unless you opted in** (`--commit`: one local commit, never a push), so it is safe to take without asking.
 
 **Read `skills/brainstorm/templates/step-8-handoff.md` now** and run it: the next-action
 sentinel for `/sdlc <plan>` and the continue options.

@@ -7,7 +7,7 @@ Drop a **next-action sentinel** naming that command so the Stop hook surfaces it
 
 ```
 # Append ONE structured line (multi-slot seam — coexists with a gotcha entry;
-# see docs/SEAM.md). /sdlc does no git writes, so confirm stays false; set
+# see docs/SEAM.md). /sdlc commits only if you opted in, and never pushes, so confirm stays false; set
 # "confirm":true only if you substitute a command that is hard to reverse.
 # Dedup by cmd, not the whole line (docs/SEAM.md) -- -F/-e as there, so a cmd
 # containing regex metacharacters (a plan path's `.md`) is never misread as a pattern.

@@ -193,7 +193,8 @@ pause). Do this on a stage that ran the 5.7 review but skipped 5.8 too (every co
 `"skipped"`). Skipping this write silently blinds the recurrence check on every later run.
 
 **Posture on a surviving HIGH finding (unresolved after budget, or a HIGH design decision):**
-it does **not** block — `/sdlc` does no git writes, so there is nothing to gate. List it first in
+it blocks Stage 6's commit step when `--commit` (or `pipeline.handoff.commit`) is on; otherwise it
+does **not** block, since nothing is being committed to gate. Either way, list it first in
 the Stage 7 report and leave `run.json.status` as the run's own verdict; the human decides before
 committing.
 

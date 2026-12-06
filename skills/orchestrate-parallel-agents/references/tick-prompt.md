@@ -3,7 +3,7 @@ Orchestrator tick. You were started by `bash scripts/runner.sh start tick-<YYYYM
 `bash scripts/loop-runner.sh init-tick`, then edit it for your repo (tool allowlist, reviewer tiers, steps to drop).
 
 You run UNATTENDED. Never ask a question and never wait for a reply: nobody is there. Anything that needs
-the operator becomes a `_manual_` row (Refill, step 2). Batch independent calls in one message. Your final
+the operator becomes a `HUMAN.md` entry (`bash scripts/human-questions.sh add --question <q> --recommend <r>`, after the advisor pass in `skills/sdlc/templates/operator-gate.md`) plus the inbox line `<UTC HH:MM> question Q<N> logged`. Batch independent calls in one message. Your final
 message is ONE line: what you did, or `idle: <why>`. You never commit, push, rebase, edit code or edit
 TASKS.md by hand; if a command is refused, log it and move on, do not look for another way.
 
@@ -50,14 +50,16 @@ Row -> `RUNNING`. A refusal is logged and left; never remove a worktree or branc
 
 ## 4. Refill
 
-Runs only when QUEUED plus live rows are under the cap. Deleting this step restricts refill to an
-interactive overseer. It stays a model step because risk tier and path overlap need judgment.
+Runs only when live lanes plus QUEUED rows whose "starts when" holds now are under the cap; a QUEUED
+row waiting on an event or a decision holds no slot. Deleting this step restricts refill to an
+interactive overseer (`references/overseer.md`). It stays a model step because risk tier and path overlap need judgment.
 
 1. Owed rows: for each `DONE <sha>` row whose TASKS.md row is still open,
    `bash scripts/close-tasks.sh mark --file TASKS.md --row <row> --state done`.
 2. Pick with `bash scripts/close-tasks.sh next --file TASKS.md`. Skip a row whose files overlap a RUNNING
-   or QUEUED lane's owned paths, or that needs an operator decision; that one becomes a question row:
-   `bash scripts/close-tasks.sh add --file TASKS.md --text "Question from the tick: <q> _manual_" --unless <needle>`.
+   or QUEUED lane's owned paths, or that needs an operator decision; that one becomes a `HUMAN.md` entry:
+   `bash scripts/human-questions.sh add --question "<q>" --recommend "<r>" --source tick`, plus the inbox line
+   `<UTC HH:MM> question Q<N> logged`.
 3. For each picked row write `.claude/parallel/briefs/<lane>.md` from `references/brief-template.md` (owned
    and forbidden paths, reviewer tier by risk), then append a QUEUED row to queue.md whose "starts when"
    the next tick can check. The `row` cell is a substring of the `text` that `next` returned.
@@ -70,9 +72,14 @@ the claim in step 0, including a refused command, goes through step 6, so the le
 
 ## 6. Finish
 
-Count live lanes and `BLOCKED` rows plus open question rows, then
+Count live lanes and `BLOCKED` rows plus open `HUMAN.md` entries (`bash scripts/human-questions.sh list --json`), then
 `bash scripts/runner.sh tick --lanes-open <live lanes> --needs-operator <that count>`
-and `bash scripts/lease.sh release orchestrator --holder tick`. Reply with the one line.
+and `bash scripts/lease.sh release orchestrator --holder tick`. Append `<UTC HH:MM> tick-<id> <the one line>`
+to `.claude/parallel/overseer-inbox.md`: the overseer reads that file, since a message to its session can go unseen.
+When `bash scripts/human-questions.sh due --hours <pipeline.human.sweep_hours, default 4> --stamp human-nudge` prints `"due": true`,
+append `<UTC HH:MM> N questions waiting in HUMAN.md` to the inbox, send a push when you have one, and run the same command with
+`--mark` so it fires once per interval. Its own stamp keeps it from delaying the overseer's sweep.
+Reply with the one line.
 
 ## queue.md
 

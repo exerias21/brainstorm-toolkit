@@ -36,6 +36,7 @@ PROTECT_TESTS="$PLUGIN_ROOT/scripts/protect-tests.sh"
 NEXT_ACTION_HOOK="$PLUGIN_ROOT/scripts/hooks/next-action.sh"
 COST_HOOK="$PLUGIN_ROOT/scripts/hooks/run-cost-report.sh"
 RESEED_HOOK="$PLUGIN_ROOT/scripts/hooks/reseed-context.sh"
+OVERSEER_HOOK="$PLUGIN_ROOT/scripts/hooks/overseer-handoff.sh"
 PYRESOLVE_HOOK="$PLUGIN_ROOT/scripts/hooks/_pyresolve.sh"
 CLOSE_TASKS="$PLUGIN_ROOT/scripts/close-tasks.sh"
 ROOT_TMP="/tmp/test-hooks-$$"
@@ -1457,6 +1458,122 @@ EOF
   assert_match "$out" 'demo-slug'
 fi
 
+HS="$PLUGIN_ROOT/scripts/handoff-state.sh"
+
+# ── overseer-handoff.sh + handoff-state.sh overseer-mark/overseer-claim: an overseer
+#    rotation keeps its name. The hook must cost one file test when no marker exists. ──
+
+ov_dir() { # <name> [overseer-name-in-project.json]
+  local d="$ROOT_TMP/ov-$1"
+  mkdir -p "$d/.claude/handoffs" "$d/.claude/parallel"
+  printf 'note body\n' > "$d/.claude/handoffs/note.md"
+  if [ -n "${2:-}" ]; then
+    printf '{"pipeline":{"loop":{"overseer":"%s"}}}' "$2" > "$d/.claude/project.json"
+  else
+    printf '{}' > "$d/.claude/project.json"
+  fi
+  printf '%s' "$d"
+}
+ov_hs() { local p="$1"; shift; env BRAINSTORM_PYTHON="$REAL_PY_ABS" CLAUDE_PROJECT_DIR="$p" HOME="$p" bash "$HS" "$@" --root "$p"; }
+ov_hook() { # <dir> <stdin-json>
+  env BRAINSTORM_PYTHON="$REAL_PY_ABS" CLAUDE_PROJECT_DIR="$1" HOME="$1" bash "$OVERSEER_HOOK" <<<"$2"
+}
+
+if [ -z "$REAL_PY_ABS" ]; then
+  echo "[skip] overseer-handoff cases: could not resolve an absolute python path on this host"
+else
+  CASE="overseer-handoff: no marker exits before any interpreter probe or stdin read"
+  d="$(ov_dir nomarker orch-overseer)"
+  printf '#!/bin/sh\necho ran >> "%s/interp-ran"\nexit 1\n' "$d" > "$d/fake-python"
+  chmod +x "$d/fake-python"
+  out="$(env BRAINSTORM_PYTHON="$d/fake-python" CLAUDE_PROJECT_DIR="$d" bash "$OVERSEER_HOOK" <<<'{"session_title":"orch-overseer"}')"
+  [ ! -e "$d/interp-ran" ] || fail "the hook ran an interpreter with no marker present"
+  assert_empty "$out"
+
+  CASE="overseer-handoff: the fake interpreter IS run when a marker exists (control for the case above)"
+  ov_hs "$d" overseer-mark --note .claude/handoffs/note.md >/dev/null
+  env BRAINSTORM_PYTHON="$d/fake-python" CLAUDE_PROJECT_DIR="$d" bash "$OVERSEER_HOOK" <<<'{"session_title":"orch-overseer"}' >/dev/null
+  [ -e "$d/interp-ran" ] || fail "control: the fake interpreter was never run, so the previous case proves nothing"
+  ok
+
+  CASE="overseer-handoff: a session_title equal to the name gets the pointer as additionalContext"
+  d="$(ov_dir match orch-overseer)"
+  ov_hs "$d" overseer-mark --note .claude/handoffs/note.md >/dev/null
+  out="$(ov_hook "$d" '{"source":"startup","hook_event_name":"SessionStart","session_title":"orch-overseer"}')"
+  assert_match "$out" '"additionalContext"'
+  assert_match "$out" '.claude/handoffs/note.md'
+  assert_match "$out" 'overseer-claim'
+  assert_no_match "$out" '"systemMessage"'
+
+  CASE="overseer-handoff: the hook never deletes the marker"
+  [ -f "$d/.claude/parallel/overseer-handoff.pending" ] || fail "marker was deleted by the hook"
+  ok
+
+  CASE="overseer-handoff: no session_title gets the rename hint only, no model context"
+  out="$(ov_hook "$d" '{"source":"startup","hook_event_name":"SessionStart"}')"
+  assert_match "$out" '"systemMessage"'
+  assert_match "$out" '/rename orch-overseer'
+  assert_no_match "$out" 'additionalContext'
+
+  CASE="overseer-handoff: another session_title stays silent"
+  assert_empty "$(ov_hook "$d" '{"source":"startup","session_title":"some-other-session"}')"
+
+  CASE="overseer-handoff: a marker older than 24 hours stays silent"
+  d="$(ov_dir stale orch-overseer)"
+  printf '{"note": ".claude/handoffs/note.md", "name": "orch-overseer", "written_at": 1}\n' > "$d/.claude/parallel/overseer-handoff.pending"
+  assert_empty "$(ov_hook "$d" '{"source":"startup","session_title":"orch-overseer"}')"
+
+  CASE="overseer-handoff: a missing note stays silent"
+  d="$(ov_dir nonote orch-overseer)"
+  ov_hs "$d" overseer-mark --note .claude/handoffs/note.md >/dev/null
+  rm -f "$d/.claude/handoffs/note.md"
+  assert_empty "$(ov_hook "$d" '{"source":"startup","session_title":"orch-overseer"}')"
+
+  CASE="overseer-mark: refuses a note that does not exist and writes no marker"
+  d="$(ov_dir refuse orch-overseer)"
+  set +e; ov_hs "$d" overseer-mark --note .claude/handoffs/missing.md >/dev/null 2>&1; rc=$?; set -e
+  [ "$rc" -ne 0 ] || fail "overseer-mark exited 0 for a missing note"
+  [ ! -e "$d/.claude/parallel/overseer-handoff.pending" ] || fail "a marker was written for a missing note"
+  ok
+
+  CASE="overseer-mark then overseer-claim round-trips: note and inbox lines after the cursor, one took-over line, marker removed"
+  d="$(ov_dir roundtrip orch-overseer)"
+  ov_hs "$d" overseer-mark --note .claude/handoffs/note.md >/dev/null
+  m="$(cat "$d/.claude/parallel/overseer-handoff.pending")"
+  assert_match "$m" '"note": ".claude/handoffs/note.md"'
+  assert_match "$m" '"name": "orch-overseer"'
+  assert_match "$m" '"written_iso"'
+  printf 'line one\nline two\nline three\n' > "$d/.claude/parallel/overseer-inbox.md"
+  printf '1\n' > "$d/.claude/parallel/overseer-inbox.cursor"
+  out="$(ov_hs "$d" overseer-claim)"
+  assert_match "$out" '.claude/handoffs/note.md'
+  assert_match "$out" 'line two'
+  assert_match "$out" 'line three'
+  assert_no_match "$out" 'line one'
+  [ ! -e "$d/.claude/parallel/overseer-handoff.pending" ] || fail "claim left the marker behind"
+  [ "$(tail -n 1 "$d/.claude/parallel/overseer-inbox.md" | grep -c 'overseer took over$')" -eq 1 ] || fail "claim did not append the took-over line"
+  [ "$(wc -l < "$d/.claude/parallel/overseer-inbox.md" | tr -d ' ')" -eq 4 ] || fail "claim appended other than one line"
+  ok
+
+  CASE="overseer-mark: an empty name marks without one, and the hook stays silent for any title"
+  d="$(ov_dir noname)"
+  ov_hs "$d" overseer-mark --note .claude/handoffs/note.md >/dev/null
+  assert_match "$(cat "$d/.claude/parallel/overseer-handoff.pending")" '"name": ""'
+  assert_empty "$(ov_hook "$d" '{"source":"startup","session_title":"anything"}')"
+
+  CASE="overseer-mark: --name overrides pipeline.loop.overseer"
+  d="$(ov_dir named orch-overseer)"
+  ov_hs "$d" overseer-mark --note .claude/handoffs/note.md --name other-name >/dev/null
+  assert_match "$(cat "$d/.claude/parallel/overseer-handoff.pending")" '"name": "other-name"'
+
+  CASE="handoff-state: no subcommand still writes HANDOFF.md and leaves no overseer marker"
+  d="$(ov_dir plainmode orch-overseer)"
+  ov_hs "$d" >/dev/null
+  [ -f "$d/.claude/HANDOFF.md" ] || fail "HANDOFF.md was not written"
+  [ ! -e "$d/.claude/parallel/overseer-handoff.pending" ] || fail "plain mode wrote an overseer marker"
+  ok
+fi
+
 # ── close-tasks.sh: trailer-only tag matching, `_manual_` exemptions, the
 #    phase-aware reconcile refinement, and board's `manual` field (this
 #    script's FIRST CI coverage) ────────────────────────────────────────────
@@ -2186,13 +2303,13 @@ h3="$(printf '%s' "$CT_OUT" | bash "$PLUGIN_ROOT/scripts/py.sh" -c 'import json,
 [ "$h1" != "$h3" ] || fail "open_hash did not change after the open-row set changed"
 ok
 
-CASE="close-tasks tag: a row under a non-open section (## Notes, ## Done (archive)) is refused; a second different _lane: is refused as lane_set"
+CASE="close-tasks tag: a row under a non-open section (## Notes, ## Done (archive)) is refused, Notes as not_open_section and a Done heading as no_match; a second different _lane: is refused as lane_set"
 d="$(ct_dir t06)"
 tag_fixture "$d"
 printf -- '\n## Notes\n- [ ] Parked note row\n\n## Done (archive)\n- [ ] Old archived row\n' >> "$d/TASKS.md"
 run_ct "$d" tag --file TASKS.md --row "Parked note" --add lane:ops
 assert_rc "$CT_RC" 1
-assert_match "$CT_OUT" '"code": "no_match"'
+assert_match "$CT_OUT" '"code": "not_open_section"'
 run_ct "$d" tag --file TASKS.md --row "archived" --add lane:ops
 assert_rc "$CT_RC" 1
 assert_match "$CT_OUT" '"code": "no_match"'
@@ -3308,6 +3425,54 @@ assert_rc "$CT_RC" 0
 [ "$(grep -c '' "$d/TASKS.md")" -eq "$(grep -c $'\r$' "$d/TASKS.md")" ] || fail "a line lost its CR: $(od -c "$d/TASKS.md" | head -20)"
 ok
 
+CASE="close-tasks open_sections: mark and tag refuse a row under another heading with not_open_section; listed in pipeline.tasks.open_sections they accept it, while next and add still ignore that heading"
+d="$(ct_dir os1)"
+printf '## Active / Pending\n\n## Roadmap 2026-10-03\n- [ ] (P1) WP-25 vendor wait\n\n## Done\n' > "$d/TASKS.md"
+cp "$d/TASKS.md" "$d/before.md"
+run_ct "$d" mark --file TASKS.md --row "WP-25" --state active
+assert_rc "$CT_RC" 1
+assert_match "$CT_OUT" '"code": "not_open_section"'
+assert_match "$CT_OUT" 'Roadmap 2026-10-03'
+run_ct "$d" tag --file TASKS.md --row "WP-25" --add bug
+assert_match "$CT_OUT" '"code": "not_open_section"'
+cmp -s "$d/TASKS.md" "$d/before.md" || fail "a refused mark or tag wrote"
+printf '{"pipeline":{"tasks":{"open_sections":["Roadmap"]}}}\n' > "$d/.claude/project.json"
+run_ct "$d" next --file TASKS.md
+[ "$CT_OUT" = "{}" ] || fail "next took a row from a listed heading: $CT_OUT"
+run_ct "$d" mark --file TASKS.md --row "WP-25" --state active
+assert_rc "$CT_RC" 0
+grep -qx -- '- \[~\] (P1) WP-25 vendor wait' "$d/TASKS.md" || fail "listed mark: $(cat "$d/TASKS.md")"
+run_ct "$d" add --file TASKS.md --text "Fresh row"
+[ "$(grep -n 'Fresh row' "$d/TASKS.md" | cut -d: -f1)" -lt "$(grep -n '^## Roadmap' "$d/TASKS.md" | cut -d: -f1)" ] || fail "add wrote outside Active / Pending: $(cat "$d/TASKS.md")"
+ok
+
+CASE="close-tasks candidates: drops _manual_, behind-an-open-_after:, queued and failure-capped rows with counts; listed headings join; --limit caps what is shown, not the total"
+d="$(ct_dir cd1)"
+next_fixture "$d"
+printf '\n## Roadmap\n- [ ] (P2) Road one\n- [ ] Road two\n' >> "$d/TASKS.md"
+mkdir -p "$d/.claude/parallel"
+printf '| lane | row | state | starts when | reviewer | notes |\n|---|---|---|---|---|---|\n| a | Alpha work | QUEUED | now | sonnet | |\n' > "$d/.claude/parallel/queue.md"
+printf 'beta-thing\t2\n' > "$d/.claude/parallel/loop-failures.tsv"
+run_ct "$d" candidates --file TASKS.md
+assert_rc "$CT_RC" 0
+waves_check <<'PYEOF'
+assert d['dropped'] == {'manual': 1, 'after_open': 1, 'queued': 1, 'failed': 1}, d['dropped']
+assert [c['text'] for c in d['candidates']] == ['(P3) Gamma in flight', 'Untriaged bug — _bug_'], d
+assert d['candidates'][1]['bug'] is True and d['candidates'][0]['state'] == 'in_progress', d
+PYEOF
+printf '{"pipeline":{"tasks":{"open_sections":["roadmap"]}}}\n' > "$d/.claude/project.json"
+run_ct "$d" candidates --file TASKS.md --limit 2
+waves_check <<'PYEOF'
+assert d['total'] == 4 and d['shown'] == 2 and d['open_sections'] == ['roadmap'], d
+PYEOF
+run_ct "$d" candidates --file TASKS.md
+waves_check <<'PYEOF'
+assert [c['section'] for c in d['candidates']][1:3] == ['Roadmap', 'Active / Pending'], d
+PYEOF
+run_ct "$d" candidates --file TASKS.md --limit x
+assert_rc "$CT_RC" 2
+ok
+
 CASE="close-tasks tag --add manual --evidence REASON: parks a row with _manual_ (reason not checked against a plan), idempotent, and next skips it"
 d="$(ct_dir mn1)"
 printf '## Active / Pending\n- [ ] (P1) Alpha work\n- [ ] (P2) Beta work\n' > "$d/TASKS.md"
@@ -3547,6 +3712,20 @@ mem_plan() { # <dir> : a plan whose appendix has a /-leading title and an em das
   } > "$1/plan.md"
 }
 
+CASE="record-decision init: writes the header-only file when absent; a second init leaves an edited file byte-identical"
+d="$ROOT_TMP/mem-init"; mkdir -p "$d"
+rc=0; out="$(cd "$d" && bash "$RECORD_DECISION" init 2>&1)" || rc=$?
+assert_rc "$rc" 0
+[ -f "$d/DECISIONS.md" ] || fail "init wrote no DECISIONS.md: $out"
+assert_match "$(cat "$d/DECISIONS.md")" '^# DECISIONS.md'
+assert_no_match "$(cat "$d/DECISIONS.md")" '^## [0-9]'
+printf 'hand edit
+' >> "$d/DECISIONS.md"; cp "$d/DECISIONS.md" "$d/before.md"
+rc=0; out="$(cd "$d" && bash "$RECORD_DECISION" init 2>&1)" || rc=$?
+assert_rc "$rc" 0
+assert_match "$out" 'exists'
+cmp -s "$d/DECISIONS.md" "$d/before.md" || fail "second init changed an existing DECISIONS.md"
+
 CASE="record-decision harvest: one entry per top-level bullet; nested bullets and text outside the section are ignored"
 d="$ROOT_TMP/mem-h1"; mkdir -p "$d"; mem_plan "$d"
 out="$(cd "$d" && bash "$RECORD_DECISION" harvest --plan plan.md --slug demo 2>&1)"
@@ -3618,6 +3797,113 @@ cp "$d/DECISIONS.md.keep" "$d/DECISIONS.md"
 (cd "$d" && bash "$RECORD_DECISION" prune --max 5 --days 100 >/dev/null)
 [ "$(grep -c '^## 2020-01-01' "$d/DECISIONS.archive.md")" = "2" ] || fail "expected the title once as index plus once as entry"
 [ "$(grep -c '^## 2020-01-01' "$d/DECISIONS.md")" = "0" ] || fail "source still holds the archived entry"
+
+HUMAN_Q="$PLUGIN_ROOT/scripts/human-questions.sh"
+hq() { # <dir> <args...> : run human-questions.sh in <dir>
+  local dd="$1"; shift
+  # set -e is on: a failing command substitution in a plain assignment would end the suite.
+  HQ_RC=0; HQ_OUT="$(cd "$dd" && bash "$HUMAN_Q" "$@" 2>&1)" || HQ_RC=$?
+}
+
+CASE="human-questions init: writes a header-only file; an existing hand-kept file stays byte-identical"
+d="$ROOT_TMP/hq-init"; mkdir -p "$d"
+hq "$d" init; assert_rc "$HQ_RC" 0
+[ -f "$d/HUMAN.md" ] || fail "init wrote no HUMAN.md: $HQ_OUT"
+assert_match "$(cat "$d/HUMAN.md")" '^# HUMAN.md'
+assert_no_match "$(cat "$d/HUMAN.md")" '^## Q'
+d="$ROOT_TMP/hq-hand"; mkdir -p "$d"
+printf 'my own notes\r\n\r\n## Not a question heading\r\n- kept\r\n' > "$d/HUMAN.md"; cp "$d/HUMAN.md" "$d/before.md"
+hq "$d" init; assert_rc "$HQ_RC" 0; assert_match "$HQ_OUT" 'exists'
+cmp -s "$d/HUMAN.md" "$d/before.md" || fail "init changed a hand-kept HUMAN.md"
+
+CASE="human-questions add: ids are Q<N>, a whitespace/case/em-dash variant dedups, list shows the open entries"
+d="$ROOT_TMP/hq-add"; mkdir -p "$d"
+hq "$d" add --question "Ship the  $EMD thing now?" --recommend "yes, ship" --source "tick" --context "c"
+assert_rc "$HQ_RC" 0; assert_match "$HQ_OUT" '"id": "Q1"'; assert_match "$HQ_OUT" '"added": true'
+hq "$d" add --question "  ship the $EMD   THING now? "
+assert_match "$HQ_OUT" '"id": "Q1"'; assert_match "$HQ_OUT" '"added": false'
+hq "$d" add --question "A second question"
+assert_match "$HQ_OUT" '"id": "Q2"'
+[ "$(grep -c '^## Q' "$d/HUMAN.md")" = "2" ] || fail "expected 2 entries: $(cat "$d/HUMAN.md")"
+assert_match "$(cat "$d/HUMAN.md")" '^- recommend: yes, ship'
+hq "$d" list; assert_match "$HQ_OUT" 'Q1: Ship the'; assert_match "$HQ_OUT" 'recommend: yes, ship'
+hq "$d" list --json; assert_match "$HQ_OUT" '"open"'; assert_match "$HQ_OUT" '"id": "Q2"'
+
+CASE="human-questions: a CRLF file with a BOM parses, keeps its non-entry lines and gets the next free id"
+d="$ROOT_TMP/hq-crlf"; mkdir -p "$d"
+printf '\xef\xbb\xbf# notes\r\n\r\n## Q7 %s old question\r\n- asked: 2020-01-01T00:00:00Z\r\n- recommend: do it\r\n' "$EMD" > "$d/HUMAN.md"
+hq "$d" list; assert_match "$HQ_OUT" 'Q7: old question -> recommend: do it'
+hq "$d" add --question "old question"; assert_match "$HQ_OUT" '"id": "Q7"'; assert_match "$HQ_OUT" '"added": false'
+hq "$d" add --question "new one"; assert_match "$HQ_OUT" '"id": "Q8"'
+assert_match "$(cat "$d/HUMAN.md")" '^# notes'
+assert_no_match "$(cat "$d/HUMAN.md")" "$(printf '\r')"
+
+CASE="human-questions add: an id is never reused after its entry is answered"
+d="$ROOT_TMP/hq-mono"; mkdir -p "$d"
+hq "$d" add --question "First?" --recommend "r"; assert_match "$HQ_OUT" '"id": "Q1"'
+hq "$d" answer --id Q1 --answer yes; assert_rc "$HQ_RC" 0
+hq "$d" add --question "Second?"; assert_match "$HQ_OUT" '"id": "Q2"'
+d="$ROOT_TMP/hq-mono2"; mkdir -p "$d"
+printf '# hand\n' > "$d/HUMAN.md"
+printf '# DECISIONS.md\n\n## 2026-01-01 %s Old\n- **why:** x\n- **evidence:** operator answer 2026-01-01, HUMAN.md Q3\n' "$EMD" > "$d/DECISIONS.md"
+hq "$d" add --question "Fresh?"; assert_match "$HQ_OUT" '"id": "Q4"'
+assert_match "$(cat "$d/HUMAN.md")" '^<!-- next-id: 5 -->'
+assert_match "$(cat "$d/HUMAN.md")" '^# hand'
+
+CASE="human-questions answer yes: records the recommendation in DECISIONS.md first, then removes the entry"
+d="$ROOT_TMP/hq-answer"; mkdir -p "$d"
+hq "$d" add --question "Use the queue?" --recommend "Use the queue for every landing"
+hq "$d" add --question "Second?" --recommend "r2"
+hq "$d" answer --id Q1 --answer yes --why "ruled today"; assert_rc "$HQ_RC" 0
+assert_match "$(cat "$d/DECISIONS.md")" "^## [0-9-]* $EMD Use the queue\?"
+assert_match "$(cat "$d/DECISIONS.md")" 'why:\*\* Use the queue for every landing ruled today'
+assert_match "$(cat "$d/DECISIONS.md")" 'evidence:\*\* operator answer [0-9-]*, HUMAN.md Q1'
+assert_no_match "$(cat "$d/HUMAN.md")" 'Use the queue'
+assert_match "$(cat "$d/HUMAN.md")" '^## Q2'
+hq "$d" answer --id Q2 --answer "custom answer"; assert_rc "$HQ_RC" 0
+assert_match "$(cat "$d/DECISIONS.md")" 'why:\*\* custom answer'
+[ "$(grep -c '^## Q' "$d/HUMAN.md")" = "0" ] || fail "entries left: $(cat "$d/HUMAN.md")"
+
+CASE="human-questions answer: when the decision cannot be recorded the entry stays; an existing decision still removes it"
+d="$ROOT_TMP/hq-order"; mkdir -p "$d"
+hq "$d" add --question "Order check?" --recommend "go"
+mkdir -p "$d/DECISIONS.md"   # a directory: record-decision.sh cannot write it
+hq "$d" answer --id Q1 --answer yes
+[ "$HQ_RC" != "0" ] || fail "answer succeeded though the decision could not be written"
+assert_match "$(cat "$d/HUMAN.md")" '^## Q1'
+rmdir "$d/DECISIONS.md"
+printf '# DECISIONS.md\n\n## 2026-01-01 %s Order check?\n- **why:** earlier\n' "$EMD" > "$d/DECISIONS.md"
+hq "$d" answer --id Q1 --answer yes; assert_rc "$HQ_RC" 0; assert_match "$HQ_OUT" '"decision": "skipped"'
+assert_no_match "$(cat "$d/HUMAN.md")" '^## Q1'
+hq "$d" answer --id Q9 --answer x; [ "$HQ_RC" != "0" ] || fail "answer of an unknown id succeeded"
+
+CASE="human-questions close: records the source as evidence, then removes the entry"
+d="$ROOT_TMP/hq-close"; mkdir -p "$d"
+hq "$d" add --question "Already ruled?"
+hq "$d" close --id Q1 --reason "ruled in the log" --source "DECISIONS.md:12"; assert_rc "$HQ_RC" 0
+assert_match "$(cat "$d/DECISIONS.md")" 'evidence:\*\* DECISIONS.md:12'
+assert_no_match "$(cat "$d/HUMAN.md")" '^## Q1'
+
+CASE="human-questions due: false before an entry is old, true once it is, false again after --mark"
+d="$ROOT_TMP/hq-due"; mkdir -p "$d"
+hq "$d" due --hours 4; assert_match "$HQ_OUT" '"due": false'; assert_match "$HQ_OUT" '"open": 0'
+hq "$d" add --question "Fresh question"
+hq "$d" due --hours 4; assert_match "$HQ_OUT" '"due": false'; assert_match "$HQ_OUT" '"open": 1'
+printf '## Q5 %s Old question\n- asked: 2020-01-01T00:00:00Z\n' "$EMD" >> "$d/HUMAN.md"
+hq "$d" due --hours 4; assert_match "$HQ_OUT" '"due": true'
+hq "$d" due --hours 4 --mark; assert_match "$HQ_OUT" '"marked": true'
+[ -f "$d/.claude/parallel/human-sweep.stamp" ] || fail "--mark wrote no stamp"
+hq "$d" due --hours 4; assert_match "$HQ_OUT" '"due": false'
+hq "$d" due --hours 4 --stamp human-nudge; assert_match "$HQ_OUT" '"due": true'
+hq "$d" due --hours 4 --stamp human-nudge --mark
+[ -f "$d/.claude/parallel/human-nudge.stamp" ] || fail "--stamp human-nudge --mark wrote no stamp"
+hq "$d" due --hours 4 --stamp "../x"; [ "$HQ_RC" = "2" ] || fail "a bad --stamp name was accepted"
+
+CASE="human-questions add: concurrent adds lose no entry"
+d="$ROOT_TMP/hq-conc"; mkdir -p "$d"
+for i in 1 2 3 4 5 6; do (cd "$d" && bash "$HUMAN_Q" add --question "concurrent question $i" >/dev/null 2>&1) & done
+wait
+[ "$(grep -c '^## Q' "$d/HUMAN.md")" = "6" ] || fail "expected 6 entries: $(cat "$d/HUMAN.md")"
 
 mem_gotchas() { # <dir>
   mkdir -p "$1/src"; : > "$1/src/live.py"

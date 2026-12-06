@@ -21,10 +21,10 @@ the user before producing an implementation plan. For heavy autonomous product r
 
 ### Step 1: Understand the Seed
 
-**Operator questions (opt-in).** When `pipeline.question_advisor.enabled` is `true`, **read
+**Operator questions.** Unless `pipeline.question_advisor.enabled` is `false`, **read
 `skills/sdlc/templates/operator-gate.md` now** and run it before asking the operator anything
-in any step; the advisor pass runs inline here (no sub-agent seam, no hook). Otherwise never open it.
-**Inline advisor (no sub-agent here):** do its job yourself. Check each draft against `DECISIONS.md`, ticked `TASKS.md` rows and any `measure_first` result; drop the answered ones, rewrite the rest in plain words with your recommendation first, at most 4. Then pipe the final list (JSON) to `bash scripts/question-advice.sh approve` and ask only those, unchanged.
+in any step; the advisor pass runs inline here (no sub-agent seam, no hook). When it is `false`, never open it.
+**Inline advisor (no sub-agent here):** do its job yourself. Check each draft against `DECISIONS.md`, open `HUMAN.md` entries, ticked `TASKS.md` rows and any `measure_first` result; drop the answered ones, rewrite the rest in plain words with your recommendation first, at most 4. Then pipe the final list (JSON) to `bash scripts/question-advice.sh approve` and ask only those, unchanged.
 
 **Planner nudge (once per session).** Read `models.planner` from `.claude/project.json`
 (`haiku|sonnet|opus|fable`; default `"opus"` when the file, key, or value is missing or
@@ -255,8 +255,8 @@ now** and run it instead of the rest of this step.
 
 Don't stop at the plan file — keep the momentum into delivery. Continue
 whichever pipeline flow has been used this session; default to `/sdlc`
-(full pipeline, hands you the validated changes to commit — no git writes, so
-it can't surprise you with a PR).
+(full pipeline, hands you the validated changes to commit — no git writes unless you opted
+into `--commit` (one local commit, never a push), so it can't surprise you with a PR).
 
 1. **Show what's being built** (optional, only when `/plan-html` is installed) — `/plan-html plans/brainstorm-[topic-slug].md`
    (or `/plan-html docs/plans/<topic-slug>.md` in a skill repo) renders the plan as a

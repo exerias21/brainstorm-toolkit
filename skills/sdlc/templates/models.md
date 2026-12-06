@@ -41,6 +41,7 @@ ceilings).
   "docstring_sync": "sonnet",
   "hunt": "sonnet",
   "question_advisor": "sonnet",
+  "next_work_advisor": "sonnet",
   "runner": "sonnet",
   "planner": "opus",
   "code_review": "opus",
@@ -122,7 +123,8 @@ skill. See *Session nudge*.
 | `models.repo_health` | `/repo-health` checks — string or per-check map | each check's own tier |
 | `models.docstring_sync` | `/docstring-sync` triage + rewrite agents | `sonnet` |
 | `models.hunt` | `/repo-health --hunt` lenses (the consolidator is Axis 2: `models.code_review`) | `sonnet` |
-| `models.question_advisor` | `question-advisor` dispatch (`operator-gate.md`), when `pipeline.question_advisor.enabled` | `sonnet` |
+| `models.question_advisor` | `question-advisor` dispatch (`operator-gate.md`), unless `pipeline.question_advisor.enabled` is `false` | `sonnet` |
+| `models.next_work_advisor` | `next-work-advisor` dispatch by an overseer (`orchestrate-parallel-agents` `references/overseer.md`) | `sonnet` |
 | `models.runner` | each fresh `claude -p` session `scripts/runner.sh` starts (`/orchestrate-parallel-agents`); recorded per session, kept on resume, re-read at rotation. The one per-call exception to "no CLI flag": `runner.sh start --model M` overrides it for that runner | `sonnet` |
 
 A string value applies to every sub-agent of the role; a map overrides per focus/lens/check and

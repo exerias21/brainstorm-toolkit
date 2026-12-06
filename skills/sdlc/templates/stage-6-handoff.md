@@ -1,8 +1,8 @@
 # Stage 6 — Hand off (shared)
 
-Canonical for `/sdlc`. No commit, no branch, no push, no PR — `/sdlc` stops at the edge of git
-and hands you a validated working tree; the DO-NOT list of git commands this stage never runs
-lives in `skills/sdlc/SKILL.md` Stage 6 itself, not here.
+Canonical for `/sdlc`. No branch, no push, no PR; no commit either unless step 5 runs — `/sdlc`
+stops at the edge of git and hands you a validated working tree; the DO-NOT list of git commands
+this stage never runs lives in `skills/sdlc/SKILL.md` Stage 6 itself, not here.
 
 **Ordering is load-bearing.** Close-out (step 3) and the terminal `run.json` write happen
 **before** gotcha capture (step 4), which ends in a confirm prompt. A run that dies at that
@@ -14,10 +14,12 @@ order is the difference between "usually closes" and "closes."
    get a `⚠ HIGH:` prefix and a note that GitHub Push Protection on public
    remotes may reject a later push — worth scrubbing before you commit.
 
-2. **Report the diff, don't commit it.** Build the file list and the suggested `git add` from the
+2. **Report the diff; step 5 is the only commit.** Build the file list and the suggested `git add` from the
    sidecar's filtered `files_changed` (`implement.json`, or `converge.json` when decomposed), never from
    `git diff --stat` — the stat also counts another session's uncommitted files. Show per-file
-   `git diff --stat -- <those paths>`, the list, and a **suggested** commit message. Print each
+   `git diff --stat -- <those paths>`, the list, and a **suggested** commit message: ONE subject
+   line, at most 72 characters, `<type>: <summary>` (`feat`, `fix`, `docs`, `refactor`, `test` or
+   `chore`) — no body and no list of changed files (the diff shows them). Print each
    `shared: true` path apart as `shared (stage by hunk): <path>` and leave it out of the `git add` line;
    record them in `handoff.json` `data.shared`. Print each `unreported: true` path as
    `⚠ unreported change: <path> — an agent edit it did not list, or another session's; check before staging`,
@@ -27,11 +29,12 @@ order is the difference between "usually closes" and "closes."
    ```
    Suggested commit (run yourself when ready):
      git add <files>
-     git commit -m "feat: <title>"
+     git commit -m "feat: <summary>"
    ```
    **Co-author trailer — read `coauthor_trailer` from `.claude/project.json` first.** Only when
    it is literally `true`, end the suggested message with a blank line and
-   `Co-Authored-By: Claude <noreply@anthropic.com>`. Absent, `false` or anything else: the message
+   `Co-Authored-By: Claude <noreply@anthropic.com>` (the one allowed addition to the single line).
+   Absent, `false` or anything else: the message
    and `handoff.json` `suggested_commit_msg` contain **no** `Co-Authored-By` (or any other
    attribution) line — if you drafted one by habit, strip it before reporting or writing the sidecar.
    **Range semantics**: process tasks in order; the changes from all tasks
@@ -148,7 +151,7 @@ order is the difference between "usually closes" and "closes."
    these rows open until the orchestrator applies the report.
 
    **State write — right here, before step 4.** `stage-outputs/handoff.json` =
-   `{branch, files_changed[], committed: false, suggested_commit_msg, data: {tasks: {match_key,
+   `{branch, files_changed[], committed: false, suggested_commit_msg, data: {commit: {requested, reason}, tasks: {match_key,
    matched[], closed[], moved[], unmatched[]}, waves: {summary, overlaps[], rejected[]}}}`
    (`waves` omitted when the regenerate step skipped). **Always set `run.json.status` to a settled
    value** (`complete` when finished, or `paused` — a resumable state that `--resume` picks
@@ -227,3 +230,24 @@ order is the difference between "usually closes" and "closes."
    inline so the seam degrades gracefully. **By this point `TASKS.md` is already closed and
    `run.json` is already terminal** — a run that dies at this step's confirm prompt still
    hands back a correctly closed backlog.
+
+5. **Commit — opt-in, last.** Runs after steps 3 and 4, so the commit holds nothing the run did not
+   produce. Resolve `requested`: `--no-commit` is off; else `--commit` is on; else
+   `pipeline.handoff.commit` (default `false`). Write `data.commit = {requested, reason}` and, when
+   not committing, one `commit: skipped (<reason>)` line, with `committed: false`:
+   - not requested — `reason: "not requested"`;
+   - Stage 5 validate not green, or Stage 5.7 ran and left an unresolved HIGH finding;
+   - `pipeline.tasks.writer` is `"orchestrator"` — print `commit: skipped (the lane runner commits)`.
+
+   Otherwise commit exactly the run's `files_changed` (the list step 2 reported), minus `TASKS.md`
+   and anything under `.claude/`. Each path in `run.json.data.dirty_at_start` (dirty before the run)
+   or marked `shared: true` blocks the commit: print `commit: refused — dirty before this run:
+   <paths>`, set `reason`, and leave the tree untouched. A mixed file would carry someone else's
+   edits into your commit, which is why this refuses rather than stages a subset. Then:
+   `git add -- <paths>` (explicit paths only — never `-A` or `.`) and
+   `git commit -m "<the one-line message from step 2>"`. Never push, branch, amend, pass
+   `--no-verify`, or change git config. If a pre-commit hook fails, report its output and leave the
+   tree as git left it; do not retry with a bypass. On success rewrite `handoff.json` with
+   `committed: true` and `commit_sha` (`git rev-parse HEAD`). A range is one commit for the whole
+   range; under `--queue` each item commits once, after it is green
+   (`skills/sdlc/templates/queue-mode.md`).

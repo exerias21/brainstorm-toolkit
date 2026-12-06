@@ -114,6 +114,10 @@
 #   next --file TASKS.md [--failures FILE]
 #     Prints the one row an unattended loop should take next, or `{}`.
 #
+#   candidates --file TASKS.md [--queue FILE] [--limit N] [--failures FILE]
+#     Read-only. Filters and annotates the open rows a what-next advisor may
+#     pick from; never ranks them. See `usage` below.
+#
 # Output is always one JSON object on stdout (jq-or-python fallback, same
 # probe style as scripts/hooks/run-cost-report.sh and stop-gate.sh: prove the
 # interpreter RUNS, not merely that it resolves on PATH). This script does the
@@ -220,8 +224,9 @@ Usage:
     --evidence is a free-text reason, not checked against any plan.
   close-tasks.sh mark --file TASKS.md --row NEEDLE --state open|active|done
     The only writer of an EXISTING row's checkbox: `[ ]`, `[~]` or `[x]`. NEEDLE must
-    whole-token match exactly one row in Active / Pending or Blocked (else `{error, code}`,
-    exit 1, nothing written). `done` moves the row to ## Done with a `_completed_at:` stamp,
+    whole-token match exactly one row in Active / Pending, Blocked or a heading listed in
+    `pipeline.tasks.open_sections` (else `{error, code}`, exit 1, nothing written; code
+    `not_open_section` names the heading of an unchecked row that matched elsewhere). `done` moves the row to ## Done with a `_completed_at:` stamp,
     exactly as `close` does; the other states edit it where it stands. CRLF is kept.
     Prints `{line, state, changed, text}`.
   close-tasks.sh next --file TASKS.md [--failures FILE]
@@ -234,6 +239,16 @@ Usage:
     (default 2) or more entries in FILE (default `.claude/parallel/loop-failures.tsv`
     beside TASKS.md; `slug<TAB>count` per line). `text` is the row after its checkbox, an
     exact `--row` needle; `slug` is `[a-z0-9-]`, at most 40 chars, with `-2`, `-3` on collision.
+  close-tasks.sh candidates --file TASKS.md [--queue FILE] [--limit N] [--failures FILE]
+    Read-only. The rows a what-next advisor may pick from: unchecked rows in Active / Pending
+    and in any heading listed in `.claude/project.json` `pipeline.tasks.open_sections` (an
+    array of case-insensitive heading substrings, e.g. ["roadmap"]; `tag` and `mark` accept
+    those rows too, `next`, `waves` and `add` never do). Drops `_manual_` rows, rows whose
+    `_after:` row is still open, rows whose `row` cell is in a queue.md table (FILE, default
+    `.claude/parallel/queue.md` beside TASKS.md) and rows at the `next` failure cap; counts
+    each reason in `dropped`. Annotates, never ranks: `{line, text, section, priority, state,
+    plan, phase, files, bug, slug}`, ordered as `next` orders them. Prints `{candidates,
+    total, shown, dropped, open_sections}`; at most N rows (default 40) are shown.
 EOF
 }
 
@@ -264,6 +279,8 @@ STATE="open"
 STATE_SET=0
 UNLESS=""
 FAILURES=""
+QUEUE=""
+LIMIT=""
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -290,6 +307,8 @@ while [ $# -gt 0 ]; do
     --state) STATE="$2"; STATE_SET=1; shift 2 ;;
     --unless) UNLESS="$2"; shift 2 ;;
     --failures) FAILURES="$2"; shift 2 ;;
+    --queue) QUEUE="$2"; shift 2 ;;
+    --limit) LIMIT="$2"; shift 2 ;;
     -h|--help) usage; exit 0 ;;
     *) echo "{\"error\":\"unknown arg: $1\"}" >&2; usage; exit 2 ;;
   esac
@@ -1303,15 +1322,49 @@ def repo_prefix(repo_dir):
     return '' if rel in ('.', '') or rel.startswith('..') else rel + '/'
 
 
+# Lowercased heading substrings from `pipeline.tasks.open_sections`; set once in main().
+EXTRA_OPEN = []
+
+
+def load_open_sections(base_dir):
+    cfg = load_json(os.path.join(base_dir, '.claude', 'project.json'))
+    t = cfg.get('pipeline') if isinstance(cfg, dict) else None
+    t = t.get('tasks') if isinstance(t, dict) else None
+    v = t.get('open_sections') if isinstance(t, dict) else None
+    if not isinstance(v, list):
+        return []
+    return [x.strip().lower() for x in v if isinstance(x, str) and x.strip()]
+
+
 def open_kind(sec):
-    """The one open-section rule: 'open' (Active / Pending), 'blocked' (Blocked)
-    or None (Done, Notes, anything else -- not taggable, not a wave candidate)."""
+    """The one open-section rule: 'open' (Active / Pending), 'blocked' (Blocked),
+    'listed' (a heading named in pipeline.tasks.open_sections: taggable, markable and a
+    `candidates` row, but never a `next`, `waves` or `add` target) or None (Done, Notes,
+    anything else)."""
     low = (sec or '').lower()
     if 'blocked' in low:
         return 'blocked'
     if 'active' in low or 'pending' in low:
         return 'open'
+    if any(s in low for s in EXTRA_OPEN):
+        return 'listed'
     return None
+
+
+def closed_section_hint(bodies, sections, needle):
+    """When a needle matches no open row, the first unchecked row it does match in
+    another section, as tag_fail extras; {} when there is none."""
+    for i, line in enumerate(bodies):
+        rm = ROW_RE.match(line)
+        if not rm or rm.group(2) == 'x' or not token_hit(needle, line):
+            continue
+        sec = section_for(sections, i)
+        if sec is None or 'done' in sec.lower():
+            continue
+        return {'line': i + 1, 'section': sec,
+                'hint': f'that row is under "## {sec}", not an open section; add a word of that '
+                        'heading to pipeline.tasks.open_sections in .claude/project.json'}
+    return {}
 
 
 def render_waves(result, command):
@@ -1415,7 +1468,7 @@ def waves_conflict_config(base_dir):
 
 def undone_rows(lines, sections):
     """Every Active / Pending and Blocked row that is not [x], parsed, in file order,
-    with `bucket` ('open'|'blocked'), 1-based `line` and its plan key `pkey`."""
+    with `bucket` ('open'|'blocked'|'listed'), `section`, 1-based `line` and its plan key `pkey`."""
     undone = []
     for i, line in enumerate(lines):
         r = parse_row(line)
@@ -1426,6 +1479,7 @@ def undone_rows(lines, sections):
         if kind is None:
             continue
         r['bucket'] = kind
+        r['section'] = sec
         r['line'] = i + 1
         base = os.path.basename(r['plan'])[:-3] if r['plan'] else None
         slug = r['plan_slug'] or base
@@ -1829,6 +1883,9 @@ def do_tag(args):
         if token_hit(args.row, line):
             hits.append(i)
     if not hits:
+        extra = closed_section_hint(bodies, sections, args.row)
+        if extra:
+            return tag_fail(f'no open row matches {args.row!r}', 'not_open_section', **extra)
         return tag_fail(f'no open row matches {args.row!r}', 'no_match')
     if len(hits) > 1:
         return tag_fail(f'{len(hits)} open rows match {args.row!r}; use a more specific needle',
@@ -1904,6 +1961,9 @@ def do_mark(args):
         if token_hit(args.row, line):
             hits.append(i)
     if not hits:
+        extra = closed_section_hint(bodies, sections, args.row)
+        if extra:
+            return tag_fail(f'no open row matches {args.row!r}', 'not_open_section', **extra)
         return tag_fail(f'no open row matches {args.row!r}', 'no_match')
     if len(hits) > 1:
         return tag_fail(f'{len(hits)} open rows match {args.row!r}; use a more specific needle',
@@ -2020,6 +2080,84 @@ def do_next(args):
     text = ROW_RE.match(lines[r['line'] - 1]).group(3)[1:].strip()
     print(json.dumps({'line': r['line'], 'text': text, 'slug': slugs[r['line']],
                       'state': 'in_progress' if r['state'] == '~' else 'open'}))
+    return 0
+
+
+def queue_row_cells(path):
+    """Every non-empty `row` cell of every markdown table in a queue file whose header
+    has a `row` column; [] when the file or the column is absent."""
+    try:
+        lines = read_lines(path)
+    except Exception:
+        return []
+    cells, col = [], None
+    for ln in lines:
+        st = ln.strip()
+        if not st.startswith('|'):
+            col = None
+            continue
+        parts = [c.strip() for c in st.strip('|').split('|')]
+        if col is None:
+            low = [c.lower() for c in parts]
+            col = low.index('row') if 'row' in low else -1
+            continue
+        if col < 0 or col >= len(parts) or set(parts[col]) <= set('-: '):
+            continue
+        cells.append(parts[col].strip('`'))
+    return [c for c in cells if c]
+
+
+def do_candidates(args):
+    lines = read_lines(args.file)
+    sections = parse_sections(lines)
+    base_dir = os.path.dirname(os.path.abspath(args.file)) or os.getcwd()
+    undone = undone_rows(lines, sections)
+    pool = [r for r in undone if r['bucket'] in ('open', 'listed')]
+    slugs = row_slugs(pool)
+    qpath = args.queue or os.path.join(base_dir, '.claude', 'parallel', 'queue.md')
+    queued = queue_row_cells(qpath)
+    fails = loop_failure_counts(args.failures or os.path.join(base_dir, '.claude', 'parallel', 'loop-failures.tsv'))
+    cap = loop_max_failures(base_dir)
+    try:
+        limit = int(args.limit) if args.limit else 40
+    except ValueError:
+        print(json.dumps({'error': f'bad --limit {args.limit!r}: want a whole number'}))
+        return 2
+    dropped = {'manual': 0, 'after_open': 0, 'queued': 0, 'failed': 0}
+    plan_cache, keep = {}, []
+    for r in pool:
+        text = ROW_RE.match(lines[r['line'] - 1]).group(3)[1:].strip()
+        if r['manual']:
+            dropped['manual'] += 1
+            continue
+        if any(t['line'] != r['line'] for ref in r['after'] for t in ref_rows(ref, undone)):
+            dropped['after_open'] += 1
+            continue
+        if any(q in text for q in queued):
+            dropped['queued'] += 1
+            continue
+        if fails.get(slugs[r['line']], 0) >= cap:
+            dropped['failed'] += 1
+            continue
+        pf = plan_file_for(r, base_dir)
+        files = []
+        if pf:
+            if pf not in plan_cache:
+                try:
+                    plan_cache[pf] = read_lines(pf)
+                except Exception:
+                    plan_cache[pf] = []
+            files = section_files(phase_section(plan_cache[pf], r['phase']), base_dir)
+        if not files and r['bug']:
+            files = sorted(set(BUG_FILE_RE.findall(r['title'])))
+        keep.append({'line': r['line'], 'text': text, 'section': r['section'],
+                     'priority': r['priority'], 'state': 'in_progress' if r['state'] == '~' else 'open',
+                     'plan': r['plan_slug'] or r['plan'], 'phase': r['phase'], 'files': files,
+                     'bug': r['bug'], 'slug': slugs[r['line']]})
+    keep.sort(key=lambda c: (0 if c['state'] == 'in_progress' else 1,
+                             int(c['priority'][1]) if c['priority'] else 4, c['line']))
+    print(json.dumps({'candidates': keep[:limit], 'total': len(keep), 'shown': min(len(keep), limit),
+                      'dropped': dropped, 'open_sections': EXTRA_OPEN}, indent=2))
     return 0
 
 
@@ -2275,6 +2413,8 @@ def main(argv):
     a.state_set = False
     a.unless = ''
     a.failures = ''
+    a.queue = ''
+    a.limit = ''
     it = iter(argv[1:])
     for tok in it:
         if tok == '--file':
@@ -2320,9 +2460,14 @@ def main(argv):
             a.state_set = True
         elif tok == '--failures':
             a.failures = next(it)
+        elif tok == '--queue':
+            a.queue = next(it)
+        elif tok == '--limit':
+            a.limit = next(it)
         elif tok == '--unless':
             a.unless = next(it)
 
+    EXTRA_OPEN[:] = load_open_sections(os.path.dirname(os.path.abspath(a.file)) or os.getcwd())
     if a.tag and a.tag not in ROW_TAG_FILTERS:
         print(json.dumps({"error": f"bad --tag {a.tag!r}: want one of {', '.join(ROW_TAG_FILTERS)}"}))
         return 2
@@ -2342,6 +2487,8 @@ def main(argv):
         return do_mark(a)
     elif sub == 'next':
         return do_next(a)
+    elif sub == 'candidates':
+        return do_candidates(a)
     elif sub == 'add':
         return do_add(a)
     else:
@@ -2392,6 +2539,11 @@ case "$SUBCMD" in
     ;;
   next)
     [ -n "$FAILURES" ] && ARGS+=("--failures" "$FAILURES")
+    ;;
+  candidates)
+    [ -n "$FAILURES" ] && ARGS+=("--failures" "$FAILURES")
+    [ -n "$QUEUE" ] && ARGS+=("--queue" "$QUEUE")
+    [ -n "$LIMIT" ] && ARGS+=("--limit" "$LIMIT")
     ;;
   tag)
     ARGS+=("--row" "$ROW")

@@ -163,5 +163,5 @@ command:
 - Render the results for a visual read if useful: `/plan-html plans/team-brainstorm-<topic-slug>.md`
   (or `docs/plans/team-brainstorm-<topic-slug>.md` in a skill repo).
 - Hand a chosen blueprint to the pipeline — `/sdlc <plan>` (full pipeline; hands you
-  the validated changes, no git writes). Continue whichever flow has been used this
+  the validated changes, no git writes unless `--commit`). Continue whichever flow has been used this
   session.

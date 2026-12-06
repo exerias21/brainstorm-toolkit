@@ -199,6 +199,29 @@ bash scripts/loop-runner.sh --lane [--queue X] [--dry-run]
 - **Liveness:** `lanes.sh doctor` has a `loop` check (warns at 3 hours without a tick, fails on a
   `loop-runner` lease expired over an hour) and `/sdlc-status` prints a `Loop:` line.
 
+## Overseer rotation keeps its name
+
+`/session-handoff --overseer` writes `.claude/parallel/overseer-handoff.pending` through
+`handoff-state.sh overseer-mark`, and a second `SessionStart` entry (`startup|clear`, Claude only)
+runs `scripts/hooks/overseer-handoff.sh`. Why it is shaped this way:
+
+- A fresh overseer session easily starts unnamed, and messages addressed to the overseer by name
+  then miss it. A bare `/clear` keeps the session name; a new session needs `claude -n <name>`.
+- The hook matches `session_title` (present on SessionStart stdin once a session has a name). A
+  title equal to the marker's name is the overseer: it gets a pointer. No title yet gets a
+  human-only `systemMessage` rename hint, which costs no model tokens. Any other title is some
+  other session and gets nothing.
+- The hook never deletes the marker. `overseer-claim` does, so a take-over the model never
+  performed (a crash, a declined prompt) leaves the marker for the next start; a marker older
+  than 24 hours, by its JSON time, is ignored.
+- The command carries no arguments because `sync-global.sh` matches hook commands by script
+  basename at end of line; an argument would break its dedup and uninstall.
+- No marker means one file test and exit, before any interpreter probe or stdin read, so ordinary
+  session starts pay nothing. It is a separate entry from the reseed hook so the reseed's
+  `compact|clear` behaviour and state are untouched.
+- Copilot and Codex have no SessionStart hook and no `claude -n`: there `--overseer` writes the
+  marker and prints the hand-off only.
+
 ## See also
 - `docs/SEAM.md` — the `.next-action` seam the Stop hook surfaces / the reseed hook points at.
 - `docs/AUTONOMOUS-DISCOVERY.md` — the sibling docs-only "Claude as a scheduled worker" pattern.

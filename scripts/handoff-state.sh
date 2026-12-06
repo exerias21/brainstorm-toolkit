@@ -11,16 +11,31 @@
 # Usage:  bash scripts/handoff-state.sh [--root <dir>] [--out <file>]
 # Prints the file path on success. Written through a temp file in the same folder, then
 # renamed. Every failure exits 0 with nothing written.
+#
+# Overseer rotation (two subcommands; the first argument selects one):
+#   overseer-mark [--note <path>] [--name <n>]  write .claude/parallel/overseer-handoff.pending
+#       (JSON: repo-relative note path, the overseer's name, a time). Refuses, exit 1, when the
+#       note does not exist. The name defaults to project.json pipeline.loop.overseer, else empty.
+#   overseer-claim  print the note path and the inbox lines after the cursor, append one
+#       "overseer took over" line to the inbox, then remove the marker.
+# These exit non-zero on failure; the no-subcommand mode above never does.
 set -u
 
-ROOT=""; OUT=""
+SUB=""
+case "${1:-}" in overseer-mark|overseer-claim) SUB="$1"; shift ;; esac
+
+ROOT=""; OUT=""; NOTE=""; NAME=""; NAME_SET=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --root) ROOT="${2:-}"; shift 2 || break ;;
     --out) OUT="${2:-}"; shift 2 || break ;;
+    --note) NOTE="${2:-}"; shift 2 || break ;;
+    --name) NAME="${2:-}"; NAME_SET=1; shift 2 || break ;;
     -h|--help)
       echo "Usage: bash scripts/handoff-state.sh [--root <dir>] [--out <file>]"
       echo "Regenerates .claude/HANDOFF.md (or --out) from durable state and prints its path."
+      echo "       bash scripts/handoff-state.sh overseer-mark [--note <path>] [--name <n>] [--root <dir>]"
+      echo "       bash scripts/handoff-state.sh overseer-claim [--root <dir>]"
       exit 0 ;;
     *) shift ;;
   esac
@@ -37,6 +52,86 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" 2>/dev/null && pwd)" || exit 0
 # shellcheck source=./hooks/_pyresolve.sh
 . "$HERE/hooks/_pyresolve.sh"
 PY="$(hooks_resolve_python "$PROJ")" || PY=""
+
+if [ -n "$SUB" ]; then
+  [ -n "$PY" ] || { echo "handoff-state: no working python interpreter found" >&2; exit 1; }
+  "$PY" - "$SUB" "$PROJ" "$NOTE" "$NAME" "$NAME_SET" <<'PY'
+import json, os, sys, tempfile, time
+from datetime import datetime, timezone
+
+sub, proj, note, name, name_set = sys.argv[1:6]
+parallel = os.path.join(proj, ".claude", "parallel")
+marker = os.path.join(parallel, "overseer-handoff.pending")
+inbox = os.path.join(parallel, "overseer-inbox.md")
+cursor = os.path.join(parallel, "overseer-inbox.cursor")
+
+
+def die(msg):
+    print("handoff-state: " + msg, file=sys.stderr)
+    raise SystemExit(1)
+
+
+if sub == "overseer-mark":
+    if not note:
+        die("overseer-mark needs --note <path>")
+    full = note if os.path.isabs(note) else os.path.join(proj, note)
+    if not os.path.isfile(full):
+        die("note does not exist: " + note)
+    rel = os.path.relpath(full, proj).replace("\\", "/")
+    if name_set != "1":
+        name = ""
+        try:
+            with open(os.path.join(proj, ".claude", "project.json"), encoding="utf-8") as fh:
+                cfg = json.load(fh)
+            v = cfg["pipeline"]["loop"]["overseer"]
+            name = v if isinstance(v, str) else ""
+        except Exception:
+            name = ""
+    now = time.time()
+    data = {"note": rel, "name": name.strip(), "written_at": int(now),
+            "written_iso": datetime.fromtimestamp(int(now), timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")}
+    try:
+        os.makedirs(parallel, exist_ok=True)
+        fd, tmp = tempfile.mkstemp(prefix=".overseer-handoff.", suffix=".tmp", dir=parallel)
+        with os.fdopen(fd, "w", encoding="utf-8", newline="") as fh:
+            fh.write(json.dumps(data, ensure_ascii=False) + "\n")
+        os.replace(tmp, marker)
+    except Exception as e:
+        die("could not write the marker: " + str(e))
+    print(marker)
+else:
+    try:
+        with open(marker, encoding="utf-8") as fh:
+            m = json.load(fh)
+    except Exception:
+        die("no pending overseer hand-off")
+    print("note: " + str(m.get("note", "")))
+    try:
+        with open(cursor, encoding="utf-8") as fh:
+            last = int((fh.read().strip().split() or ["0"])[0])
+    except Exception:
+        last = 0
+    try:
+        with open(inbox, encoding="utf-8", errors="replace") as fh:
+            rows = fh.read().replace("\r\n", "\n").split("\n")
+        if rows and rows[-1] == "":
+            rows.pop()
+    except Exception:
+        rows = []
+    print("inbox after line %d:" % last)
+    for l in rows[last:]:
+        print(l)
+    try:
+        os.makedirs(parallel, exist_ok=True)
+        with open(inbox, "a", encoding="utf-8", newline="") as fh:
+            fh.write(datetime.now(timezone.utc).strftime("%H:%M") + " overseer took over\n")
+        os.remove(marker)
+    except Exception as e:
+        die("could not finish the claim: " + str(e))
+PY
+  exit $?
+fi
+
 [ -n "$PY" ] || exit 0
 
 "$PY" - "$PROJ" "$OUT" <<'PY' || true

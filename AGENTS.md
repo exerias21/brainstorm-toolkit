@@ -258,8 +258,8 @@ Two rules follow, and both are load-bearing:
   saving comes from: a default run never loads `stage-5.7-review-fix.md` at all.
 
 **`/sdlc` absorbed the former `/sdlc-lite`** — the two duplicated every stage, so keeping both
-cost more than the merge did. The survivor took the `/sdlc` name, does **no git writes**, and
-hands you a validated tree; the rename is recorded under *Migration policy* in `docs/CONVENTIONS.md`.
+cost more than the merge did. The survivor took the `/sdlc` name, does **no git writes** unless
+you pass `--commit` (one local commit, never a push), and hands you a validated tree; the rename is recorded under *Migration policy* in `docs/CONVENTIONS.md`.
 
 Two flags gate whole templates rather than sections — `--queue` (`queue-mode.md`) and the
 review stage's opt-in. Keep it that way: a flag nobody passed should cost nothing.
@@ -319,7 +319,7 @@ pushes or force-pushes, refuses on conflict and never resolves one, and refuses 
 no test command. A dirty target folder blocks a landing only on the lane's own paths, and
 after the swap only those paths move forward there (`read-tree -m -u <old> <new>`); keep both
 halves of that, since dropping the overlap check would let a landing overwrite uncommitted
-work. `/sdlc` keeps its no-git-writes contract; do not route any pipeline stage
+work. `merge-queue.sh` is still the only script that writes refs; `/sdlc`'s opt-in `--commit` is a plain local commit by the model, never a ref move by script. `/sdlc` keeps its no-git-writes default; do not route any pipeline stage
 through the queue. All four scripts are covered by `scripts/ci/test-parallel.sh` (throwaway
 repos, a fake `claude`), which `scripts/ci/test-hooks.sh` calls at its end. The skill stays
 generic: project rules (databases, ports, protected paths) belong in each consumer's
@@ -343,8 +343,8 @@ Sub-agent definitions are a **different artifact from skills**, with their own f
 An earlier four-agent set went almost entirely undispatched: every dispatch site named
 `subagent_type: general-purpose` and pasted the role prompt in from a template, so the agent
 files sat there costing maintenance and buying nothing. The ones that survive
-(`test-runner`, `e2e-test-runner`, `plan-conformance-validator`, `question-advisor`) are each named at a real
-site — check that before adding a fourth.
+(`test-runner`, `e2e-test-runner`, `plan-conformance-validator`, `question-advisor`, `next-work-advisor`) are each named at a real
+site — check that before adding another.
 
 **The rule:**
 

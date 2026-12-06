@@ -85,9 +85,11 @@
     "hunt": "sonnet",
     "_hunt_comment": "Optional, default \"sonnet\". Controls the /repo-health --hunt lenses (Axis 1, bounded by models.cap). The hunt consolidator is Axis 2 and runs on models.code_review.",
     "question_advisor": "sonnet",
+    "next_work_advisor": "sonnet",
+    "_next_work_advisor_comment": "Optional, default \"sonnet\" (Axis 1, bounded by models.cap). The next-work-advisor agent an overseer dispatches to pick what to queue next (skills/orchestrate-parallel-agents/references/overseer.md).",
     "runner": "sonnet",
     "_runner_comment": "Optional, default \"sonnet\" (Axis 1, bounded by models.cap). The model of each fresh claude -p session scripts/runner.sh starts for /orchestrate-parallel-agents. Recorded next to the session_id in .claude/parallel/runners/<name>/status.json; a resumed session keeps its recorded model, a rotation re-reads this key. runner.sh start/resume --model M overrides it for that call. An unrecognised value falls through to the default.",
-    "_question_advisor_comment": "Optional, default \"sonnet\" (Axis 1, bounded by models.cap). Controls the question-advisor agent that reviews draft operator questions when pipeline.question_advisor.enabled is true.",
+    "_question_advisor_comment": "Optional, default \"sonnet\" (Axis 1, bounded by models.cap). Controls the question-advisor agent that reviews draft operator questions unless pipeline.question_advisor.enabled is false.",
     "planner": "opus",
     "_planner_comment": "Optional, default \"opus\". One of haiku|sonnet|opus|fable. ADVISORY ONLY -- a session-model RECOMMENDATION for /brainstorm and /brainstorm-team's planning conversation, which runs on your host session model rather than a sub-agent. On NEITHER model axis: models.cap never lowers it, and it never governs a dispatch. Printed once per session, verbatim: 'Planning runs on your session model. Recommended: <planner> -- switch before the clarifying rounds if you aren't on it.' Never detects the host model. An unrecognized value falls through to the default. See skills/sdlc/templates/models.md 'A third kind'.",
     "code_review": "opus",
@@ -150,7 +152,8 @@
     "_gotchas_comment": "Claude-only, default off. Set inject to true to wire the PreToolUse(Edit|Write) hook scripts/hooks/gotcha-inject.sh: before a file is edited, the GOTCHAS.md entries that cover it (an optional **Paths**: line of globs, else a backticked repo path in the entry body) are put in context, at most three per call, once per session. It never blocks.",
     "gotchas": { "inject": false },
     "_handoff_comment": "Default on. The Stop hook scripts/hooks/handoff-refresh.sh regenerates the gitignored .claude/HANDOFF.md (a snapshot of at most 60 lines built by scripts/handoff-state.sh) whenever the pipeline envelopes, lanes, TASKS.md, .claude/.next-action or HEAD changed. Set refresh to false to turn it off.",
-    "handoff": { "refresh": true, "route": "auto" },
+    "handoff": { "refresh": true, "route": "auto", "commit": false },
+    "_handoff_commit_comment": "Default false. When true, /sdlc Stage 6 makes one local commit of the run's own files (files_changed minus TASKS.md, .claude/ and anything dirty before the run) with a one-line message, after validate is green and no HIGH review finding is open. It never pushes, branches or amends. --commit / --no-commit override it per run; --no-commit always wins. Skipped under pipeline.tasks.writer \"orchestrator\", where the lane runner commits.",
     "_handoff_route_comment": "How /brainstorm Step 8 hands a finished plan on. \"auto\" (default): \"queue\" when .claude/parallel/queue.md exists, else \"sdlc\". \"sdlc\": write the /sdlc <plan> next-action sentinel. \"queue\": write no sentinel; the plan's TASKS.md rows wait for the orchestrator's refill step to brief and queue them as lanes.",
     "_stop_gate_comment": "Claude/Codex only (Copilot gets no wiring), default \"off\". Set \"tests\" to make the Stop hook scripts/hooks/stop-gate.sh re-run test.unit whenever an /sdlc run's envelope is in_progress and block the handoff (decision:block) on a red result, bounded by pipeline.loop.max_hops consecutive failures before it stands down. Inert (zero output) unless stop_gate is \"tests\" AND an in_progress envelope exists AND test.unit is configured. It never blocks when test.unit is missing on PATH, and it stands down for stop_hook_active or a pending .claude/.next-action sentinel so it is never a second Stop-hook blocker -- see docs/SEAM.md.",
     "stop_gate": "off",
@@ -220,11 +223,16 @@
     },
 
     "question_advisor": {
-      "_comment": "Optional, OFF by default. When enabled is true, /sdlc and /brainstorm run the advisor pass in skills/sdlc/templates/operator-gate.md before asking you anything: an advisor (models.question_advisor) drops questions the decision log, a ticked TASKS.md row or the code already answers (never one you asked for by name: that one is kept, with the ruling shown), lists every drop in the round's message, and rewrites the rest in plain words, at most 4. With gate also true, the Claude-only PreToolUse(AskUserQuestion) hook scripts/hooks/ask-gate.sh denies a question the advisor did not approve; it covers the question tool only, not plain-text questions, and the file .claude/pipeline/_advice/off lets everything through. Copilot/Codex have no hook: the protocol is the whole control.",
-      "enabled": false,
+      "_comment": "Optional, ON by default (set enabled to false to turn it off; questions are then logged to HUMAN.md without the advisor). Unless enabled is false, /sdlc and /brainstorm run the advisor pass in skills/sdlc/templates/operator-gate.md before asking you anything: an advisor (models.question_advisor) drops questions the decision log, a ticked TASKS.md row or the code already answers (never one you asked for by name: that one is kept, with the ruling shown), lists every drop in the round's message, and rewrites the rest in plain words, at most 4. With gate also true, the Claude-only PreToolUse(AskUserQuestion) hook scripts/hooks/ask-gate.sh denies a question the advisor did not approve; it covers the question tool only, not plain-text questions, and the file .claude/pipeline/_advice/off lets everything through. Copilot/Codex have no hook: the protocol is the whole control.",
+      "enabled": true,
       "gate": false,
       "measure_first": [],
       "_measure_first_comment": "Sources checked before asking. An entry is a file the advisor reads, or a command the orchestrator runs before dispatch and passes in as output (the advisor has no Bash), e.g. [\"docs/baseline.json\", \"bash scripts/py.sh scripts/cost.py\"]."
+    },
+
+    "human": {
+      "_comment": "Optional. Questions only the operator can answer are logged to HUMAN.md by scripts/human-questions.sh. sweep_hours (default 4) is how often the session watching the loop re-checks the open entries and asks the rest in one batch; with no such session, the tick adds one inbox line per interval instead.",
+      "sweep_hours": 4
     },
 
     "review_fix": {
@@ -253,7 +261,7 @@
       "auto_continue": false,
       "_auto_continue_comment": "Claude/Codex only, OFF by default. When true, the Stop hook EXECUTES a single non-confirm .next-action sentinel (decision:block) instead of only printing it, so the loop self-advances. Never chains a confirm:true action; bounded by max_hops.",
       "overseer": "",
-      "_overseer_comment": "scripts/loop-runner.sh --lane ONLY: the name of a running session to tell. When a run landed a row, parked one or added a question, it sends that session one line through a short claude -p call; a failed send only logs. Empty or absent sends nothing. Works only for a session on the same machine and in a permission mode that does not hold messages for approval. See docs/LOOP-HYGIENE.md.",
+      "_overseer_comment": "scripts/loop-runner.sh --lane ONLY: the name of a running session to tell. When a run landed a row, parked one or added a question, it sends that session one line through a short claude -p call; a failed send only logs. Empty or absent sends nothing. It also names the overseer session that `/session-handoff --overseer` and the SessionStart hook scripts/hooks/overseer-handoff.sh use to carry the name across a rotation. Works only for a session on the same machine and in a permission mode that does not hold messages for approval. See docs/LOOP-HYGIENE.md.",
       "max_row_failures": 2,
       "_max_row_failures_comment": "scripts/loop-runner.sh --lane and close-tasks.sh next ONLY: failed attempts (no commit, a conflict, a red gate) after which a row is parked with _manual_ and no longer taken. Default 2. Counts live in .claude/parallel/loop-failures.tsv."
     },
@@ -281,6 +289,8 @@
       "_lane_rows_comment": "Default true: lanes.sh create adds one active TASKS.md row per lane (via close-tasks.sh add) and merge-queue.sh ticks it on landing, so lane work survives the session. false skips both.",
       "append_command": "",
       "_append_command_comment": "Default absent/empty. A shell command close-tasks.sh add runs (bash -c) instead of writing TASKS.md itself, for a repo with a single-writer appender. {rows_file} is a temp file beside TASKS.md holding the row; {tasks_file} is the TASKS.md path.",
+      "open_sections": [],
+      "_open_sections_comment": "Default empty. Case-insensitive heading substrings (e.g. [\"roadmap\"]) whose unchecked rows close-tasks.sh treats as open for mark, tag and candidates, beside Active / Pending and Blocked. next, waves and add never take rows from them.",
       "writer": "self",
       "_writer_comment": "Default \"self\": /sdlc edits TASKS.md itself. \"orchestrator\": a delegated run never edits TASKS.md; Stage 6 lists the rows it would close and add in handoff.json data.tasks_report and the report, for the orchestrator to apply. Not usable with --queue."
     }

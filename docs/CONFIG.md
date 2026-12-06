@@ -112,10 +112,12 @@ implements, Opus reviews, plus the gotchas file and the module list:
 | `pipeline.loop` | How does `--queue` and the auto-continue loop behave? | `max_items`, `batch_size`, `max_hops`, `auto_continue` (off by default). |
 | `pipeline.fix_loop` | Should the last fix attempt escalate a tier? | `escalate_last`, off by default. |
 | `pipeline.implement` | Which extra rules bind every implement, lane and fix agent? | `must_follow`: a string list quoted word for word into the briefs. Two built-ins are always on (one background test run, never a polling loop; the repo's formatter on changed files only). |
+| `pipeline.handoff.commit` | Should `/sdlc` commit each green run? | `false` default. `true` makes Stage 6 make one local commit of the run's own files (one-line message, never a push). `--commit` / `--no-commit` override it per run. Skipped under `pipeline.tasks.writer: "orchestrator"`. |
 | `pipeline.cleanup` | Is the cleanup pass on? | `enabled` and `mode`, off by default. |
 | `pipeline.output` | How chatty is the run? | `verbosity`: `quiet` (default) or `normal`. |
 | `pipeline.stop_gate` | Should a red `test.unit` block the Stop event mid-run? | `"off"` (default) or `"tests"`; `stop_gate_timeout` is in seconds. Claude and Codex only. |
-| `pipeline.question_advisor` | Should an advisor vet questions before the operator is asked? | `enabled` (off by default), `gate` (Claude only: a hook denies questions the advisor did not approve), `measure_first` (sources checked before asking). Covers the question tool only, not plain-text questions. |
+| `pipeline.question_advisor` | Should an advisor vet questions before the operator is asked? | `enabled` (on by default; `false` logs questions to `HUMAN.md` without the advisor), `gate` (Claude only: a hook denies questions the advisor did not approve), `measure_first` (sources checked before asking). Covers the question tool only, not plain-text questions. |
+| `pipeline.human` | How often are open `HUMAN.md` questions swept? | `sweep_hours` (default 4). The session watching the loop re-checks open entries and asks the rest in one batch; with none, the tick adds one inbox line per interval. |
 | `pipeline.parallel` | How many agents may write at once, what does a lane test, how is a new lane built, and what must pass before a lane lands? | `max_writers` (default 2); `fast_test_command` (the lane's own check, one command, well under 10 minutes; written into each brief); `gate_command` (the merge queue's full suite, may be slow; falls back to `test.unit`, and with neither set the queue refuses); `lane_setup` (run with `bash -c` in each new lane and in the queue's clean checkout, e.g. `uv sync --locked --directory engine --link-mode=copy`; build dependency folders here instead of copying them). Read by `/orchestrate-parallel-agents`, `scripts/lanes.sh` and `scripts/merge-queue.sh`. |
 | `pipeline.enforce_cap` | Should `models.cap` be enforced by a hook? | Claude only. Rewrites an over-cap dispatch to the cap; the reviewer is exempt. |
 | `pipeline.stage_templates` | Should the stage contract be put in context when a run enters a stage? | `"off"` (default) or `"inject"`. Claude only. A hook injects the stage's template body once per stage per run, and again after a compact/clear; review stages need `pipeline.review_fix.enabled`, the evals stage needs `eval.runner`. |
@@ -126,6 +128,7 @@ implements, Opus reviews, plus the gotchas file and the module list:
 | `pipeline.tasks.close_in_place` | Should closed rows stay on their lines? | `true` flips a closed row to `[x]` where it stands, so `TASKS.md:N` citations stay valid. |
 | `pipeline.tasks.lane_rows` | Do lanes leave a `TASKS.md` row? | `true` (default): `lanes.sh create` adds an active `lane: <name>` row and `merge-queue.sh` ticks it on landing. `false` skips both. |
 | `pipeline.tasks.append_command` | How does a repo with a single `TASKS.md` writer take new rows? | Absent by default. A shell command run by `close-tasks.sh add` with `{rows_file}` (one row) and `{tasks_file}` substituted, instead of the script writing the file. |
+| `pipeline.tasks.open_sections` | Do open rows live under other headings too? | Empty by default. Heading substrings (`["roadmap"]`) whose unchecked rows `close-tasks.sh` `mark`, `tag` and `candidates` treat as open; `next`, `waves` and `add` never do. |
 | `pipeline.tasks.writer` | Who edits `TASKS.md` during a run? | `"self"` (default) or `"orchestrator"`: a delegated run only reports the rows to close and add. |
 | `discipline` globs | Which paths count as frontend, backend, data, docs, deploy-delta? | Override only for a non-standard layout; see below. |
 | `migrations` | Where are migrations, and how do I tell what is applied? | `/repo-health` only. `dir` and `applied_check`. |
@@ -346,10 +349,11 @@ map-valued keys such as `models.sanity` as `null`, so the check does not look in
     "stage_templates": "off",
     "memory": { "prune": "off", "decisions_max": 60, "decisions_days": 180 },
     "gotchas": { "inject": false },
-    "handoff": { "refresh": true },
+    "handoff": { "refresh": true, "commit": false },
     "stop_gate": "off",
     "stop_gate_timeout": 300,
-    "question_advisor": { "enabled": false, "gate": false, "measure_first": [] },
+    "question_advisor": { "enabled": true, "gate": false, "measure_first": [] },
+    "human": { "sweep_hours": 4 },
     "parallel": { "max_writers": 2, "fast_test_command": null, "gate_command": null, "lane_setup": null },
     "scope": {
       "max_steps_per_run": 8
@@ -442,6 +446,7 @@ different reviewer catches what it missed and keeps the review independent.
 | `docstring_sync` | `/docstring-sync` triage + rewrite | `sonnet` |
 | `hunt` | `/repo-health --hunt` lenses (consolidator runs on `code_review`, Axis 2) | `sonnet` |
 | `question_advisor` | `question-advisor` dispatch before operator questions (`pipeline.question_advisor.enabled`) | `sonnet` |
+| `next_work_advisor` | `next-work-advisor` dispatch when an overseer picks what to queue next | `sonnet` |
 | `runner` | each fresh headless session `scripts/runner.sh` starts; kept on resume, re-read at rotation; `--model M` overrides per call | `sonnet` |
 | `code_review`, `code_review_second_pass` | Axis 2: Stage 5.7 reviewers (never capped) | `opus`, `sonnet` |
 | `planner` | advisory session-model nudge | `opus` |
@@ -492,7 +497,8 @@ invocation consumes, and how many rows one `scripts/loop-runner.sh --lane` run t
 sets how many completed items a single headless process handles before context
 is reset at a clean boundary; `max_hops` bounds the auto-continue chain.
 `overseer` (default empty) names a session that `loop-runner.sh --lane` sends one line when a run
-landed a row, parked one or added a question; `max_row_failures` (default `2`) is how many failed
+landed a row, parked one or added a question, and the overseer session the hand-off marker and
+`overseer-handoff.sh` hook look for after a rotation; `max_row_failures` (default `2`) is how many failed
 attempts park a row `_manual_` (read by `loop-runner.sh --lane` and `close-tasks.sh next`).
 `auto_continue` is **off by default** and Claude/Codex only. When true, the Stop
 hook executes a single non-`confirm` `.next-action` entry instead of just
@@ -574,7 +580,7 @@ code: `close --scope resolved --ids-file` does it, and `merge-queue.sh` calls it
 | `/sdlc` Stage 0 | `pipeline.scope.max_steps_per_run` (scope gate; `--no-scope-gate` bypasses per-run) |
 | `/sdlc --queue`, `scripts/loop-runner.sh`, `scripts/hooks/next-action.sh` | `pipeline.loop.*` (`max_items`, `batch_size`, `max_hops`, `auto_continue`) |
 | `/sdlc` Stage 6 | `stack.up` / `stack.rebuild` / `stack.url`: printed as the manual-verification line at hand-off, never auto-run |
-| `/sdlc` Stage 6 | `coauthor_trailer`: whether the *suggested* commit message carries the trailer (`/sdlc` prints it; it never commits) |
+| `/sdlc` Stage 6 | `coauthor_trailer`: whether the *suggested* commit message carries the trailer (`/sdlc` prints it; it commits only under `--commit`) |
 | `/task` | `coauthor_trailer` (only when you ask it to commit); otherwise reads TASKS.md directly |
 | `/sdlc-status` | `pipeline.action_items.enabled`, `.file` (the waves line); otherwise reads TASKS.md and `.claude/pipeline/` directly |
 | `/orchestrate-parallel-agents` | `pipeline.parallel.max_writers`, `.fast_test_command`, `.gate_command`, `models.*` |
@@ -590,6 +596,7 @@ code: `close --scope resolved --ids-file` does it, and `merge-queue.sh` calls it
 | `scripts/hooks/ask-gate.sh` (Claude `PreToolUse(AskUserQuestion)`) | `pipeline.question_advisor.gate` |
 | `scripts/hooks/stop-gate.sh` (Claude/Codex `Stop`) | `pipeline.stop_gate`, `pipeline.stop_gate_timeout`, `test.unit`, `pipeline.loop.max_hops` |
 | `scripts/hooks/run-cost-report.sh` (Claude/Codex `Stop`) | `pipeline.context.cost_report` |
+| `/sdlc` Stage 6 | `pipeline.handoff.commit` |
 | `/sdlc` Stage 5.9 | `pipeline.cleanup.*`, `agents.cleanup_lenses`, `agents.cleanup_max_lenses` |
 | `/sdlc` Stage 5.7 | `agents.code_review_max_lenses` |
 | `/sdlc` changed-files gate | `discipline.*` (`staleness_hours`, `*_globs`, `deploy_delta_globs`) |

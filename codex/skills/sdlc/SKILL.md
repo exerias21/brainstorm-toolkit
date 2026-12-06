@@ -3,8 +3,8 @@ name: sdlc
 description: >
   Run the full SDLC pipeline on a plan file, task id, task range (e.g. "1-5"),
   or an ad-hoc description: sanity-check -> implement -> evals -> fix ->
-  validate -> flow trace, then hand off the validated changes for you to commit.
-  No commit, no branch, no push, no PR. Codex overlay of the canonical skill --
+  validate -> flow trace, then hand off the validated changes. No git writes unless
+  you pass --commit: one local commit, never a push, branch or PR. Codex overlay of the canonical skill --
   every stage runs inline (sequential, no parallel sub-agents).
 metadata:
   brainstorm-toolkit-applies-to: codex
@@ -13,8 +13,9 @@ metadata:
 # sdlc (Codex Edition — Sequential)
 
 Sequential Codex edition — every stage runs inline rather than as a parallel dispatch. Same
-stages, same shared templates, same terminal action: **no git writes** — it hands you a
-validated tree to commit.
+stages, same shared templates, same terminal action: **no git writes unless you pass `--commit`
+(or set `pipeline.handoff.commit`); even then one local commit, never a push** — by default it hands
+you a validated tree to commit.
 
 **Model-tier cap** (`models.cap` in `project.json`, a ceiling only, absent = none; per-role keys `models.<role>` set each tier — see `skills/sdlc/templates/models.md`) is honored wherever sub-agents are dispatched. **The cap is advisory on this runtime** (why: *Runtime regimes* in `models.md`) — set your session model to the cap tier for the savings.
 
@@ -31,7 +32,7 @@ never paste raw tool or runner output into your context.
 | Skill | Input | Terminal action |
 |---|---|---|
 | `/task <description>` | ad-hoc ask | TDD red-green → commit only if you ask |
-| `/sdlc <plan \| task-id \| range \| desc>` | plan, task(s), or ask | full pipeline → validated changes left for you to commit |
+| `/sdlc <plan \| task-id \| range \| desc>` | plan, task(s), or ask | full pipeline → validated changes left for you to commit (or one local commit under `--commit`) |
 
 For a single small fix with no plan behind it, prefer `/task`: the full pipeline costs more than it buys there.
 
@@ -42,7 +43,7 @@ and a `handoff.json` sidecar at Stage 6.
 ## Prerequisites
 
 - You are on the branch the changes should land on. This skill never switches
-  branches and never commits.
+  branches and never pushes; it commits only under `--commit`.
 - `.claude/project.json` optional. The eval stage and Stage 5's plan check +
   flow trace skip silently when their config or a plan target is absent.
 
@@ -53,12 +54,12 @@ one line per stage, one summary table at the end, no intermediate narration. Alw
 regardless of verbosity — the per-dispatch `model:` line, gate verdicts, PAUSE blocks, the
 `Next:` seam line, and warnings.
 
-## Operator questions (opt-in)
+## Operator questions
 
-When `pipeline.question_advisor.enabled` is `true`, **read `skills/sdlc/templates/operator-gate.md`
+Unless `pipeline.question_advisor.enabled` is `false`, **read `skills/sdlc/templates/operator-gate.md`
 now** and run it before asking the operator anything; the advisor pass runs inline here (no
-sub-agent seam, no hook), so this protocol is the whole control. Otherwise never open it.
-**Inline advisor (no sub-agent here):** do its job yourself. Check each draft against `DECISIONS.md`, ticked `TASKS.md` rows and any `measure_first` result; drop the answered ones, rewrite the rest in plain words with your recommendation first, at most 4. Then pipe the final list (JSON) to `bash scripts/question-advice.sh approve` and ask only those, unchanged.
+sub-agent seam, no hook), so this protocol is the whole control. When it is `false`, never open it.
+**Inline advisor (no sub-agent here):** do its job yourself. Check each draft against `DECISIONS.md`, open `HUMAN.md` entries, ticked `TASKS.md` rows and any `measure_first` result; drop the answered ones, rewrite the rest in plain words with your recommendation first, at most 4. Then pipe the final list (JSON) to `bash scripts/question-advice.sh approve` and ask only those, unchanged.
 
 ## Stage 0 — Resolve input
 
@@ -91,7 +92,7 @@ line saying both keys are set and `<new>` wins. Never apply from `/sdlc`; contin
   its `parent_plan:` becomes the Stage 5 plan target.
 - **Task range** (`N-M`, `task-N..task-M`, `tasks N-M`) → resolve every
   `Active / Pending` row in range; execute as a batch (changes accumulate in the
-  working tree — see Stage 6 range semantics; this skill never commits). Record
+  working tree — see Stage 6 range semantics; this skill commits only under `--commit`, once for the range). Record
   the resolved ids in `run.json.data.task_range`. **Skip a `_manual_` row** —
   leave it `Active / Pending` and report it, never execute it.
 - **Ad-hoc description** → create a new row + task file via `/task`'s procedure,
@@ -290,25 +291,31 @@ budget, the oscillation guard — is the same, including the sidecar shapes at t
 OFF; auto-off if Stage 5 isn't green, `implement` skipped, or no code surface touched — append
 `cleanup` to `stages_skipped`, reason in `data.skip_reasons.cleanup`). Else **read `skills/sdlc/templates/stage-5.9-cleanup.md` now**.
 
-## Stage 6 — Hand off (no commit, no git writes)
+## Stage 6 — Hand off (no git writes unless `--commit`)
 
 Run the full pipeline, then **stop at the edge of git**. Do NOT run `git add`, `git commit`,
 `git checkout -b`, `git push`, `gh pr create`, or `/review` — leave the working tree exactly
-as the pipeline produced it. You review and commit.
+as the pipeline produced it — except the one commit step below. You review and commit.
+
+**Commit step — opt-in, OFF by default.** ON only via `pipeline.handoff.commit: true` or
+`--commit`; `--no-commit` always wins OFF. It runs only when Stage 5 is green, no HIGH finding from
+Stage 5.7 is unresolved when review ran, and `pipeline.tasks.writer` is not `"orchestrator"`
+(there the lane runner commits). When OFF or gated out, print one `commit: skipped (<reason>)`
+line. It is the last step of the Stage 6 template, which carries what it stages and refuses.
 
 **Read `skills/sdlc/templates/stage-6-handoff.md` now** and run it inline (no sub-agent seam
 on this runtime — the secret scan and the gotcha capture protocol both run in-session; gotcha's
 canonical skill is `skills/gotcha/SKILL.md`, installed here at `.agents/skills/gotcha/SKILL.md`).
 It carries the diff report and suggested commit message, the `TASKS.md` close-out and re-entry
-rows, and the terminal state write.
+rows, the terminal state write, and the opt-in commit step.
 The action-items reassess step, when it fires, also runs inline — no sub-agent.
 
 ## Stage 7 — Report
 
 **Stage table.** Print one table: each stage as `ran` (in `stages_completed`) or `skipped: <reason>` (from `data.skip_reasons`). No degrade check on this runtime — it implements inline by design.
 
-Summarize: branch the changes sit on (uncommitted), files changed, suggested
-commit message, eval pass/fail, test-check summary, the Stage 5 plan check —
+Summarize: branch the changes sit on, files changed, suggested
+commit message (one line), eval pass/fail, test-check summary, the Stage 5 plan check —
 requirements verdict plus the flow trace and whether it was witnessed or
 advisory (or "skipped — no plan target") — and anything left open. **Always print
 `tasks: N closed, M moved (K matched)`** from Stage 6's `handoff.json` `data.tasks`,
@@ -321,8 +328,9 @@ wrote `data.waves`, add `waves: now N across L lane(s), next M` from its `summar
 `next`) and one warning line per `overlaps[]` entry; omit both when it did not. If the
 delivered diff departs from the plan (a step skipped, reordered, or solved differently), say where and why in
 one line each — the `plan-conformance-validator`'s partial/missing rows are the source. Check `coauthor_trailer` in `.claude/project.json`: unless it is literally `true`, the suggested
-commit message contains no `Co-Authored-By` (or other attribution) line — strip one if present. Make clear **nothing
-was committed** — the next move is yours.
+commit message contains no `Co-Authored-By` (or other attribution) line — strip one if present. Print the commit
+outcome: the commit sha and "not pushed — the push is yours", or "nothing was committed — the next
+move is yours".
 
 ## Skill-repo mode (auto-detected)
 
@@ -344,11 +352,11 @@ surface, so three stages change; every other stage runs unmodified.
 
 ## Gotchas
 
-- **Does no git writes.** No commit, branch, push, PR, or `/review`. Hands you
-  a validated tree; you commit.
+- **No git writes unless `--commit`.** Then one local commit; never a branch, push, PR, or
+  `/review`. By default hands you a validated tree; you commit.
 - **Stage 5's plan check runs whenever there's a plan to check.** It skips only
   when there is no plan target — not behind a frontmatter knob.
 - **Don't fork the shared templates.** Stage bodies live once in
   `skills/sdlc/templates/`; edit the template, never copy it here.
-- **Range accumulates in the tree** — all tasks' changes land uncommitted
-  together; you slice the commits.
+- **Range accumulates in the tree** — all tasks' changes land together
+  in the tree (one commit for the range under `--commit`); otherwise you slice the commits.

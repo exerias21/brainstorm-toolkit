@@ -24,6 +24,8 @@ Instructions for AI coding agents (Claude Code, GitHub Copilot, Cursor, Codex, e
 
 - **TASKS.md is the current work list.** If it exists, treat the topmost unchecked item as the active task. Update checkbox state (`[ ]` pending → `[~]` in progress → `[x]` done) as work progresses.
 - **GOTCHAS.md lists hard-won pitfalls.** Before writing code in any area where a gotcha exists, follow its prescribed fix. Run `/gotcha` to add or review entries.
+- **DECISIONS.md records why things are the way they are.** Record a decision with `bash scripts/record-decision.sh add`; read DECISIONS.md before reversing anything that looks odd.
+- **Questions only the operator can answer go to HUMAN.md.** Log one with `bash scripts/human-questions.sh add --question "..."`; an answer moves to DECISIONS.md and the entry leaves HUMAN.md.
 - **`.claude/project.json` configures toolkit commands** (test runners, log-audit command, eval runner, etc.). Every key is optional; skills skip gracefully when a key is missing.
 
 ## Next-action hints (Stop hook)
@@ -97,7 +99,7 @@ This repo uses the **brainstorm-toolkit** plugin. Available slash commands (see 
 - `/brainstorm [topic]` — conversational ideation *(Plan mode on Claude, linear on Copilot)*
 - `/task "description"` — create a task and execute it with TDD
 - `/sdlc-status` — show current task counts from TASKS.md
-- `/sdlc {plan_file}` — full pipeline (sanity → implement → evals → fix → validate → flow trace); leaves the validated changes for you to commit, no git writes
+- `/sdlc {plan_file}` — full pipeline (sanity → implement → evals → fix → validate → flow trace); leaves the validated changes for you to commit (or one local commit under `--commit`), no git writes otherwise
 - `/repo-onboarding` — regenerate project.json / AGENTS.md / GOTCHAS.md
 - `/repo-health` — read-only hygiene sweep with a score and a "next: ..." hint
 - `/test-check` *(extras)* — run configured tests + log audit

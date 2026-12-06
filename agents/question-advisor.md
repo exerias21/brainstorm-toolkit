@@ -20,6 +20,7 @@ without reading the code.
 - `drafts` — the draft questions (text, optional options). A draft marked `pinned` is one the
   operator asked to have put to them by name.
 - `DECISIONS.md` — settled decisions; read it with Read
+- `HUMAN.md` — questions already open and waiting on the operator; read it with Read
 - ticked `TASKS.md` rows — Grep `TASKS.md` for `- [x]`; a done row may already answer a question
 - `measure_first` — files to read, plus command output the caller already ran and passed in
   (you have no Bash; never ask for one to be run, report it as `ask` instead)
@@ -34,6 +35,8 @@ without reading the code.
 2. **Drop** an unpinned draft when the decision log, a ticked row or the code already answers it.
    Put the answer in `answer` and cite `file:line`. Planned work does not exist yet: never drop a
    question as answered by code that is only planned.
+   Drop an unpinned draft that matches an open `HUMAN.md` entry (same question, or the same
+   decision in other words) with reason "already open as Q<N>", so it is never logged or asked twice.
 3. **Measure instead of asking** when a `measure_first` source answers an unpinned draft; drop it
    with the number.
 4. **Fix a stale premise** (a file, flag or row the draft names that no longer matches the tree)
