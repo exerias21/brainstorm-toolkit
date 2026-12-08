@@ -207,6 +207,8 @@
       "_migrations_dir_comment": "Folder of numbered revision files, relative to the repo root, e.g. \"db/versions\". The queue refuses a new file whose number another file there has or another lane reserved; it is also the default --dir of `lanes.sh reserve-migration`. Unset = the check is off.",
       "lane_setup_retries": 1,
       "_lane_setup_retries_comment": "How many times lanes.sh retries a failed or half-finished lane_setup (0-5, default 1).",
+      "gate_timeout_s": 0,
+      "_gate_timeout_s_comment": "Seconds the merge queue lets its gate command run before it gives up on the landing. 0 (default) means no limit, so a slow suite lands as it always did. Size it at about 1.5 times the 95th-percentile gate duration in the merge-queue log, and keep any wrapping hook timeout above it.",
       "runner": {
         "_comment": "Optional. Defaults for scripts/runner.sh (managed claude -p runners). Every key is optional; a runner.sh flag wins over each.",
         "allowed_tools": null,
@@ -263,7 +265,21 @@
       "overseer": "",
       "_overseer_comment": "scripts/loop-runner.sh --lane ONLY: the name of a running session to tell. When a run landed a row, parked one or added a question, it sends that session one line through a short claude -p call; a failed send only logs. Empty or absent sends nothing. It also names the overseer session that `/session-handoff --overseer` and the SessionStart hook scripts/hooks/overseer-handoff.sh use to carry the name across a rotation. Works only for a session on the same machine and in a permission mode that does not hold messages for approval. See docs/LOOP-HYGIENE.md.",
       "max_row_failures": 2,
-      "_max_row_failures_comment": "scripts/loop-runner.sh --lane and close-tasks.sh next ONLY: failed attempts (no commit, a conflict, a red gate) after which a row is parked with _manual_ and no longer taken. Default 2. Counts live in .claude/parallel/loop-failures.tsv."
+      "_max_row_failures_comment": "scripts/loop-runner.sh --lane and close-tasks.sh next ONLY: failed attempts (no commit, a conflict, a red gate) after which a row is parked with _manual_ and no longer taken. Default 2. Counts live in .claude/parallel/loop-failures.tsv.",
+      "stop_file": ".claude/parallel/STOP",
+      "_stop_file_comment": "scripts/tick.sh ONLY: the off switch. While this file exists, tick.sh run and tick.sh kick do nothing (no lock, no model, no runner start). `bash scripts/tick.sh pause --reason R` writes it with who, when and why; `tick.sh resume` removes it; `tick.sh status` prints a PAUSED line first. Runners already running finish; a landing already past its gate finishes. Default .claude/parallel/STOP.",
+      "kicks_per_hour": 4,
+      "_kicks_per_hour_comment": "scripts/runner.sh and scripts/tick.sh: when a lane or fix-round runner exits, tick.sh kick runs one tick now instead of at the next cron hour, at most this many times per UTC hour. 0 turns kicks off. A kick does nothing in a repo whose cron does not run tick.sh (no .claude/parallel/tick.enabled, which only tick.sh run writes) or that has no tick prompt. Default 4.",
+      "tick_prompt": ".claude/tick.md",
+      "_tick_prompt_comment": "scripts/tick.sh ONLY: the prompt the model tick runs (loop-runner.sh init-tick writes a starting copy). With no file there, tick.sh logs `tick not-configured` and exits 0. Default .claude/tick.md.",
+      "tick_model": "sonnet",
+      "_tick_model_comment": "scripts/tick.sh ONLY: the model for the tick runner, passed to runner.sh start --model, so models.cap still lowers it. Default sonnet.",
+      "tick_max_turns": 80,
+      "_tick_max_turns_comment": "scripts/tick.sh ONLY: the tick runner's --max-turns. Default 80.",
+      "tick_allowed_tools": null,
+      "_tick_allowed_tools_comment": "scripts/tick.sh ONLY: the tick runner's --allowed-tools (a string, comma-separated, or a list). Unset falls back to pipeline.parallel.runner.allowed_tools; with neither, tick.sh logs `tick not-configured` and exits 0.",
+      "lock_reaper": true,
+      "_lock_reaper_comment": "Whether the loop removes a stale git index.lock before it starts work. Default true, which is what loop-runner.sh --lane already does. false leaves every lock for a person."
     },
 
     "action_items": {

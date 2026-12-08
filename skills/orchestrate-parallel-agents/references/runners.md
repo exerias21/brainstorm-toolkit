@@ -159,7 +159,7 @@ with `date`, a UTC day) and `totals`, with the same keys in both: `calls`, `cost
   landing, including calls before `--since`. `cost_per_landing_usd` is `joined_cost_usd` over
   `landings_joined`; a landing with no runner cost counts in `landings` only. A call with no
   lane (a reviewer in the main folder) is in `cost_usd` and charged to no landing.
-- `tests_failed` counts merge attempts that ended `tests-failed` or `flake-limit`;
+- `tests_failed` counts merge attempts that ended `tests-failed`, `tests-timeout` or `flake-limit`;
   `tests_failed_resumes` counts runner calls resumed for that reason. A several-branch landing
   is one attempt and `landings` counts each lane.
 - Every call, denial and queue attempt in the per-runner files or `merge-queue.jsonl` that has
@@ -317,8 +317,9 @@ and the morning review: `docs/LOOP-HYGIENE.md` in the plugin repo.
 A model-driven orchestrator tick (look, review, land, start the next lane, refill the queue) has a
 prompt template, `references/tick-prompt.md`. `bash scripts/loop-runner.sh init-tick` copies it to
 `.claude/tick.md` and writes an empty `.claude/parallel/queue.md`; it refuses when either exists.
-Edit the copy for your repo, then run it by hand or from a cron line you write:
-`bash scripts/runner.sh start tick-<YYYYMMDDHH> --prompt-file .claude/tick.md --max-turns 80 --model M --allowed-tools <list>`.
+Edit the copy for your repo, then run it with `bash scripts/tick.sh run`; `bash scripts/tick.sh
+cron-lines` prints the hourly crontab line. `tick.sh` adds an off switch (`tick.sh pause`), a lock and
+exit-triggered kicks around the same `runner.sh start tick-<time>` call: see `references/autonomous-loop.md`.
 The tick takes the `orchestrator` lease first and stands aside when it is held.
 
 ## Exit codes

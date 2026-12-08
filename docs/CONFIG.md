@@ -109,7 +109,7 @@ implements, Opus reviews, plus the gotchas file and the module list:
 | `agents.*` | How many agents does each fan-out dispatch? | Review lenses, sanity focuses, cleanup lenses, and the thresholds that make Stage 2 split into lanes (`decompose_min_tasks`, `decompose_min_files`). |
 | `pipeline.review_fix` | Is the adversarial review on? | `enabled` (off by default, permanently) and `mode` (`interactive`, `auto`, `off`). |
 | `pipeline.scope` | How is an oversized plan cut? | `max_steps_per_run` is the fallback cut for a plan with no phase headings. |
-| `pipeline.loop` | How does `--queue` and the auto-continue loop behave? | `max_items`, `batch_size`, `max_hops`, `auto_continue` (off by default). |
+| `pipeline.loop` | How does `--queue` and the auto-continue loop behave? | `max_items`, `batch_size`, `max_hops`, `auto_continue` (off by default); for `scripts/tick.sh`: `stop_file`, `kicks_per_hour`, `tick_prompt`, `tick_model`, `tick_max_turns`, `tick_allowed_tools`, `lock_reaper`. |
 | `pipeline.fix_loop` | Should the last fix attempt escalate a tier? | `escalate_last`, off by default. |
 | `pipeline.implement` | Which extra rules bind every implement, lane and fix agent? | `must_follow`: a string list quoted word for word into the briefs. Two built-ins are always on (one background test run, never a polling loop; the repo's formatter on changed files only). |
 | `pipeline.handoff.commit` | Should `/sdlc` commit each green run? | `false` default. `true` makes Stage 6 make one local commit of the run's own files (one-line message, never a push). `--commit` / `--no-commit` override it per run. Skipped under `pipeline.tasks.writer: "orchestrator"`. |
@@ -118,7 +118,7 @@ implements, Opus reviews, plus the gotchas file and the module list:
 | `pipeline.stop_gate` | Should a red `test.unit` block the Stop event mid-run? | `"off"` (default) or `"tests"`; `stop_gate_timeout` is in seconds. Claude and Codex only. |
 | `pipeline.question_advisor` | Should an advisor vet questions before the operator is asked? | `enabled` (on by default; `false` logs questions to `HUMAN.md` without the advisor), `gate` (Claude only: a hook denies questions the advisor did not approve), `measure_first` (sources checked before asking). Covers the question tool only, not plain-text questions. |
 | `pipeline.human` | How often are open `HUMAN.md` questions swept? | `sweep_hours` (default 4). The session watching the loop re-checks open entries and asks the rest in one batch; with none, the tick adds one inbox line per interval. |
-| `pipeline.parallel` | How many agents may write at once, what does a lane test, how is a new lane built, and what must pass before a lane lands? | `max_writers` (default 2); `fast_test_command` (the lane's own check, one command, well under 10 minutes; written into each brief); `gate_command` (the merge queue's full suite, may be slow; falls back to `test.unit`, and with neither set the queue refuses); `lane_setup` (run with `bash -c` in each new lane and in the queue's clean checkout, e.g. `uv sync --locked --directory engine --link-mode=copy`; build dependency folders here instead of copying them). Read by `/orchestrate-parallel-agents`, `scripts/lanes.sh` and `scripts/merge-queue.sh`. |
+| `pipeline.parallel` | How many agents may write at once, what does a lane test, how is a new lane built, and what must pass before a lane lands? | `max_writers` (default 2); `fast_test_command` (the lane's own check, one command, well under 10 minutes; written into each brief); `gate_command` (the merge queue's full suite, may be slow; falls back to `test.unit`, and with neither set the queue refuses); `gate_timeout_s` (seconds the queue lets the gate run; default 0, no limit); `lane_setup` (run with `bash -c` in each new lane and in the queue's clean checkout, e.g. `uv sync --locked --directory engine --link-mode=copy`; build dependency folders here instead of copying them). Read by `/orchestrate-parallel-agents`, `scripts/lanes.sh` and `scripts/merge-queue.sh`. |
 | `pipeline.enforce_cap` | Should `models.cap` be enforced by a hook? | Claude only. Rewrites an over-cap dispatch to the cap; the reviewer is exempt. |
 | `pipeline.stage_templates` | Should the stage contract be put in context when a run enters a stage? | `"off"` (default) or `"inject"`. Claude only. A hook injects the stage's template body once per stage per run, and again after a compact/clear; review stages need `pipeline.review_fix.enabled`, the evals stage needs `eval.runner`. |
 | `pipeline.memory` | Should old `DECISIONS.md` and finished `GOTCHAS.md` entries move to an archive by themselves? | `prune` (`"off"` default, or `"archive"`), `decisions_max` (60), `decisions_days` (180). Claude only. A Stop hook moves entries beyond the newest `decisions_max`, or older than `decisions_days` by their heading date, and gotchas marked `**Status**: resolved` or whose `**Paths**:` globs all match nothing, to `<stem>.archive.md` beside the file. Nothing is deleted. Off by default because a consumer repo tracks these files; `scripts/record-decision.sh prune` and `scripts/gotcha-prune.sh` run the same move on demand. |
@@ -505,6 +505,18 @@ hook executes a single non-`confirm` `.next-action` entry instead of just
 printing it, so the loop self-advances. It never chains a `confirm: true` action
 (i.e. never a commit or any other git write). See `docs/LOOP-HYGIENE.md`.
 
+`scripts/tick.sh` is the one entry cron runs for the orchestrator tick. `stop_file` (default
+`.claude/parallel/STOP`) is the off switch: while it exists `tick.sh run` and `tick.sh kick` do
+nothing, and `tick.sh pause` / `resume` write and remove it. `kicks_per_hour` (default `4`; `0` turns
+kicks off) caps how often a lane or fix-round runner exit starts a tick early; a kick does nothing in a
+repo where no `tick.sh run` has passed its STOP and not-configured checks (`.claude/parallel/tick.enabled`, written only by `run`). `tick_prompt` (default `.claude/tick.md`), `tick_model`
+(default `sonnet`), `tick_max_turns` (default `80`) and `tick_allowed_tools` (falls back to
+`pipeline.parallel.runner.allowed_tools`) shape the tick runner; with no prompt file or no allowlist the
+tick logs `tick not-configured` and exits 0. `lock_reaper` (default `true`) lets the loop remove a stale
+git `index.lock` before it starts work; `false` leaves every lock for a person.
+`pipeline.parallel.gate_timeout_s` (default `0`, no limit) is how long the merge queue lets its gate run;
+size it at about 1.5 times the 95th-percentile gate duration.
+
 `pipeline.action_items.hub_threshold` (default `3`, minimum `2`; lower or invalid values fall back to
 `3`) makes a file named by that many **distinct** plans' phase file lists a *hub* (a manifest or
 changelog every plan touches): it is excluded from inferred conflicts and reported in the waves
@@ -585,8 +597,9 @@ code: `close --scope resolved --ids-file` does it, and `merge-queue.sh` calls it
 | `/sdlc-status` | `pipeline.action_items.enabled`, `.file` (the waves line); otherwise reads TASKS.md and `.claude/pipeline/` directly |
 | `/orchestrate-parallel-agents` | `pipeline.parallel.max_writers`, `.fast_test_command`, `.gate_command`, `models.*` |
 | `scripts/lanes.sh` | `pipeline.parallel.lane_setup` |
-| `scripts/runner.sh` | `models.runner`, `models.cap` |
-| `scripts/merge-queue.sh` | `pipeline.parallel.gate_command`, then `test.unit`; `pipeline.parallel.lane_setup` |
+| `scripts/runner.sh` | `models.runner`, `models.cap`, `pipeline.loop.kicks_per_hour` |
+| `scripts/tick.sh` | `pipeline.loop.stop_file`, `.kicks_per_hour`, `.tick_prompt`, `.tick_model`, `.tick_max_turns`, `.tick_allowed_tools`; `pipeline.parallel.runner.allowed_tools` |
+| `scripts/merge-queue.sh` | `pipeline.parallel.gate_command`, then `test.unit`; `pipeline.parallel.lane_setup`, `.gate_timeout_s` |
 | `scripts/py.sh` (every shipped Python invocation) | `python` |
 | `scripts/hooks/enforce-model-cap.sh` (Claude `PreToolUse(Agent)`) | `pipeline.enforce_cap`, `models.cap` |
 | `scripts/hooks/stage-template.sh` (Claude `PostToolUse(Bash)`) | `pipeline.stage_templates`, `pipeline.review_fix.enabled`, `eval.runner` |

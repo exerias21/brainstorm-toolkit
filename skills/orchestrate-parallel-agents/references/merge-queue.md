@@ -2,6 +2,8 @@
 
 The one door every lane lands through. Opt-in: nothing runs it but you.
 
+The unattended tick that calls it, and its off switch, are in `references/autonomous-loop.md`.
+
 ```bash
 bash scripts/merge-queue.sh land lane/<name> [lane/<name2> ...] [--target main] \
   [--verify-tests <slug> [--pipeline-dir .claude/pipeline]] [--dry-run]   # no --test-cmd, see below
@@ -32,20 +34,25 @@ What it does, in order:
    when a modified, staged or untracked file there is on a path the lane changes
    (`git diff --name-only <target>...<lane>`), or when the lane adds a file that already exists
    there untracked or ignored. Unrelated uncommitted work does not block: a busy main folder
-   always has some.
+   always has some. It also refuses before the rebase and the gate (`refused-target-busy`, exit 6)
+   when that folder holds an `index.lock`, because a lock found after a long gate would cost the
+   whole gate. Clear a stale one with `lanes.sh sweep-locks`.
 3. Records the target's tip, then rebases the lane's commits onto it in a throwaway detached
    worktree. The lane's own branch and folder are not touched.
 4. Seeds that checkout like a lane (`.worktreeinclude` copies, then
    `pipeline.parallel.lane_setup`; a failed setup is exit 4), optionally runs
    `scripts/protect-tests.sh verify --slug <slug>`, then runs the full test command:
    `--test-cmd`, else `pipeline.parallel.gate_command`, else `test.unit`. None at all is a
-   refusal (exit 4): no tests is not a pass. The suite can take as long as it takes, so run the
-   queue with `run_in_background`; the lane's fast command (`fast_test_command`) is not used here.
+   refusal (exit 4): no tests is not a pass. A suite takes as long as it takes unless
+   `pipeline.parallel.gate_timeout_s` bounds it (see below), so run the queue with
+   `run_in_background`; the lane's fast command (`fast_test_command`) is not used here.
 5. Repeats the step-2 check (the folder may have been edited during the test run), then
    `git update-ref refs/heads/<target> <new> <old>`: moves the target only if it still points
    where step 3 found it. If the target is checked out, only the lane's paths are moved forward
    in its folder (`git read-tree -m -u <old> <new>`); every other file, staged or not, stays as
-   it was.
+   it was. If that checkout update fails because the folder's `index.lock` appeared during the
+   gate, it is retried 3 times, 5 seconds apart, before the target is put back; the gate is never
+   rerun for it.
 6. Appends a verdict line and prints `LANDED ... Not pushed.` It never pushes.
 
 | Exit | Meaning | Your next step |
@@ -53,10 +60,27 @@ What it does, in order:
 | 0 | landed, dry-run passed, or nothing to land | `lanes.sh remove <name>`; tell sibling lanes not yet accepted to `lanes.sh sync` |
 | 2 | conflict | the conflict path below |
 | 3 | queue busy | land it after the current landing's notification |
-| 4 | tests failed, protected tests changed, lane setup failed, or no test command | send the failure (the log the message names, also copied to `.claude/parallel/merge-queue.last-test.log`; setup at `merge-queue.last-setup.log`) back to the lane's writer; a test that fails only because a gitignored input is missing is a project fix (skill section 5), not the lane's |
-| 5 | target moved during the run | re-run; it rebases on the new tip |
-| 6 | uncommitted or untracked files in the target's folder on the lane's paths, or it could not be moved forward | commit, move or discard just the named paths (they are usually yours), re-run; never stash or reset the whole folder, other work lives there |
+| 4 | tests failed or timed out (`tests-timeout`), protected tests changed, lane setup failed, or no test command | send the failure (the log the message names, also copied to `.claude/parallel/merge-queue.last-test.log`; setup at `merge-queue.last-setup.log`) back to the lane's writer; a test that fails only because a gitignored input is missing is a project fix (skill section 5), not the lane's |
+| 5 | target moved during the run | re-run; it rebases on the new tip. With `--reland-on-moved` the queue already did that once, so a 5 means it moved twice |
+| 6 | uncommitted or untracked files in the target's folder on the lane's paths, an `index.lock` there (`refused-target-busy`), or it could not be moved forward | commit, move or discard just the named paths (they are usually yours), re-run; never stash or reset the whole folder, other work lives there |
 | 7 | the review or migration-number check refused, or one of the opt-in keys could not be read | follow the message (below); never work around it by editing `reviews.tsv`, `reservations.tsv` or the config |
+
+## Bounding the gate, and landing again
+
+`pipeline.parallel.gate_timeout_s` (seconds; default 0, no limit) bounds each gate run. When it
+runs out the gate's whole process group is killed (`TERM`, then `KILL` 30 seconds later) where
+`setsid` exists, so test workers do not outlive the gate and starve the next one; without `setsid`
+(macOS, Git Bash) the gate and its descendants are killed one by one and the log says the group
+kill was unavailable. The verdict is `tests-timeout`, exit 4, and a timed-out gate is never rerun.
+The queue holds its lease for at least `gate_timeout_s + 600` seconds.
+
+Size it from your own log: about 1.5 times the 95th-percentile gate duration in
+`merge-queue.jsonl` (`duration_s` on the `queue.attempt` events is the same figure), and re-check it
+monthly. Any hook timeout that wraps the queue must sit above it, with margin.
+
+`land ... --reland-on-moved` handles a target that moved while the gate ran: the queue rebases on
+the new tip and runs the gate once more, keeping the lease, and writes one verdict for the last try.
+A second move is exit 5 as before. It is off unless you pass it; the tick prompt passes it.
 
 ## Opt-in checks
 

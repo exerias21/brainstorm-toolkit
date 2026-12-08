@@ -31,7 +31,8 @@ SHAPES = ("git_commit", "git_add", "chained", "redirect_or_heredoc", "sed_inplac
 QUEUE_RESULTS = ("landed", "dry-run", "nothing", "tests-failed", "flake-limit", "conflict",
                  "rebase-failed", "setup-failed", "protected-tests", "refused-no-tests",
                  "refused-config", "refused-target-dirty", "refused-review",
-                 "refused-migration", "refused-target-worktree", "target-moved", "other")
+                 "refused-migration", "refused-target-worktree", "refused-target-busy",
+                 "tests-timeout", "target-moved", "other")
 
 
 def _token(pattern, fallback=None):
@@ -431,7 +432,7 @@ def day_report(state, since=None):
                 # A several-branch landing is one attempt and at most one flake.
                 if not r.get("batch_index"):
                     b["queue_attempts"] += 1
-                    b["tests_failed"] += 1 if r.get("result") in ("tests-failed", "flake-limit") else 0
+                    b["tests_failed"] += 1 if r.get("result") in ("tests-failed", "tests-timeout", "flake-limit") else 0
                     b["flakes"] += 1 if r.get("flake_suspected") else 0
     return {"schema": REPORT_SCHEMA, "since": since, "source": source,
             "days": [dict(date=d, **_finish(days[d])) for d in sorted(days)],

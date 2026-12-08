@@ -130,6 +130,18 @@ print(sys.argv[3] if v is None or v is False or v == "" or isinstance(v, dict) e
 PYEOF
 }
 
+# `on` unless pipeline.loop.lock_reaper is literally false (cfg cannot tell false from unset).
+lock_reaper_state() {
+  "$PY" - "$PROJECT_JSON" <<'PYEOF' | tr -d '\r'
+import json, sys
+try:
+    v = json.load(open(sys.argv[1], encoding="utf-8"))["pipeline"]["loop"]["lock_reaper"]
+except Exception:
+    v = None
+print("off" if v is False else "on")
+PYEOF
+}
+
 # <json> <key>: one top-level field of a JSON object, empty when absent.
 jget() {
   printf '%s' "$1" | "$PY" -c 'import json, sys
@@ -250,25 +262,18 @@ if [ "$MODE" = "lane" ]; then
   }
 
   # Debris from an earlier run: landed loop-* lanes, and a git index.lock left by a
-  # killed process (bdt lost landings to one). Without pgrep (Git Bash) a lock only warns.
+  # killed process (bdt lost landings to one); `lanes.sh sweep-locks` decides which locks are stale.
   sweep_debris() {
-    local line name unl gd f
+    local line name unl
     while IFS=$'\t' read -r name _ _ unl _; do
       case "$name" in loop-*) ;; *) continue ;; esac
       [ "$unl" = "unlanded=0" ] || continue
       if bash "$HERE/lanes.sh" remove "$name" >/dev/null 2>&1; then log "swept landed lane $name"; fi
     done < <(bash "$HERE/lanes.sh" list 2>/dev/null | tr -d '\r' || true)
-    gd="$(git rev-parse --git-common-dir)"
-    case "$gd" in /*|[A-Za-z]:*) ;; *) gd="$PROJ/$gd" ;; esac
-    for f in "$gd/index.lock" "$gd"/worktrees/*/index.lock; do
-      [ -f "$f" ] || continue
-      [ -n "$(find "$f" -mmin +10 2>/dev/null)" ] || continue
-      if command -v pgrep >/dev/null 2>&1 && ! pgrep -x git >/dev/null 2>&1; then
-        rm -f "$f"; log "removed stale $f"
-      else
-        log "warning: $f is more than 10 minutes old; left in place (a git process may be running, or pgrep is missing)"
-      fi
-    done
+    # pipeline.loop.lock_reaper false leaves every lock for a person.
+    if [ "$(lock_reaper_state)" = on ]; then
+      bash "$HERE/lanes.sh" sweep-locks 2>&1 | tr -d '\r' | while IFS= read -r line; do log "$line"; done || true
+    fi
   }
   sweep_debris
 

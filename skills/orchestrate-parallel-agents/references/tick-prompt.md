@@ -34,7 +34,7 @@ in `.claude/project.json` (default 2). Your own runner never counts.
 - **Fix round finished:** the same kind of reviewer reviews the new commit. At most 2 rounds; after a
   second FIX the row is `BLOCKED (review)`.
 - **ACCEPTED:** start the landing detached and set the row `LANDING`:
-  `setsid nohup bash scripts/merge-queue.sh land lane/<lane> --no-task-row --verdict-file .claude/parallel/land-<lane>.json > .claude/parallel/land-<lane>.out 2>&1 &`
+  `setsid nohup bash scripts/merge-queue.sh land lane/<lane> --no-task-row --reland-on-moved --verdict-file .claude/parallel/land-<lane>.json > .claude/parallel/land-<lane>.out 2>&1 &`
 - **LANDING finished** (the verdict file exists): `result` `landed` -> row `DONE <sha>`, sha from the `new`
   field of `bash scripts/merge-queue.sh log 1`; anything else -> `LAND FAILED (<result>)`, and leave it.
 - A runner running for hours with no new commit: log it; kill nothing.
@@ -87,6 +87,19 @@ One table; states: QUEUED, RUNNING, IN REVIEW, FIX-n SENT, ACCEPTED, LANDING, DO
 BLOCKED (<why>), LAND FAILED (<why>). `bash scripts/loop-runner.sh init-tick` writes this to `.claude/parallel/queue.md`:
 
 ```queue
-| lane | row | state | starts when | reviewer | notes |
-|------|-----|-------|-------------|----------|-------|
+| lane | row | state | starts when | reviewer | notes | p | starts | serial | needs |
+|------|-----|-------|-------------|----------|-------|---|--------|--------|-------|
 ```
+
+`starts when` and `notes` are free text for people. The script that picks lanes (`bash scripts/tick.sh pick --dry-run`,
+`references/autonomous-loop.md`) reads only the last four columns, and treats a QUEUED row whose cells it cannot read as
+`unparsed`:
+
+- `p`: an integer; lower starts first, ties in file order; empty sorts last.
+- `starts`: `now`, `after:<lane>[,<lane>]` (each named row is DONE), `not-before:<UTC time, e.g. 2026-12-08T09:00Z>`
+  or `attended` (a person starts it; the picker never does).
+- `serial`: empty, or one class name; at most one live lane of a class (for example `db-revisions`).
+- `needs`: empty, or `Q<N>[,Q<N>]`; the row waits while any of those ids is open in `HUMAN.md`.
+- `lane`: exactly one lane name per row.
+
+A queue.md without these columns: `bash scripts/tick.sh queue-columns` adds them, empty, and is safe to repeat.

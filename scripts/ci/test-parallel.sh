@@ -2082,15 +2082,20 @@ grep -q '^- \[ \] (P1) Only row$' "$LR/TASKS.md" || fail "the row must be untouc
 [ ! -e "$LR/.claude/fake.log" ] || fail "a runner started"
 ok
 
-CASE="loop-runner --lane: the debris sweep removes a landed loop-* lane and a stale index.lock (pgrep hosts); a fresh lock stays"
+# Where a process's working directory can be read (Linux, WSL), lanes.sh sweep-locks decides per worktree.
+have_proc_cwd() { [ "$(uname -s 2>/dev/null)" = Linux ] && [ -d /proc/self ] && [ -r /proc/self/cwd ]; }
+old_touch() { touch -d '2 hours ago' "$1" 2>/dev/null || touch -t 202001010000 "$1"; }
+
+CASE="loop-runner --lane: the debris sweep removes a landed loop-* lane and a stale empty index.lock (hosts with /proc or pgrep); a fresh lock stays"
 LR="$(loop_repo loop9 "$LOOP_CFG")"
 (cd "$LR" && bash "$LANES" create loop-old-1 --no-task-row) >/dev/null
 touch -d '2 hours ago' "$LR/.git/index.lock" 2>/dev/null || touch -t 202001010000 "$LR/.git/index.lock"
 run_loop "$LR"
 expect_rc "$RC" 0 "$OUT"
 git -C "$LR" show-ref --verify --quiet refs/heads/lane/loop-old-1 && fail "the landed lane was not swept: $OUT"
-if command -v pgrep >/dev/null 2>&1; then
+if have_proc_cwd || command -v pgrep >/dev/null 2>&1; then
   [ ! -e "$LR/.git/index.lock" ] || fail "the stale lock was not removed: $OUT"
+  printf '%s' "$OUT" | grep -q 'removed stale .*index.lock' || fail "the removal was not logged: $OUT"
 else
   printf '%s' "$OUT" | grep -q 'index.lock is more than 10 minutes old' || fail "a lock should only warn without pgrep: $OUT"
 fi
@@ -2130,7 +2135,7 @@ run bash -c "cd '$IT' && bash '$LOOP' init-tick"
 expect_rc "$RC" 0 "$OUT"
 [ -s "$IT/.claude/tick.md" ] || fail "no tick.md"
 cmp -s "$IT/.claude/tick.md" "$PLUGIN_ROOT/skills/orchestrate-parallel-agents/references/tick-prompt.md" || fail "tick.md is not a copy of the template"
-head -n 1 "$IT/.claude/parallel/queue.md" | grep -Eq '^\| lane \| row \| state \| starts when \| reviewer \| notes \|$' || fail "queue.md header: $(cat "$IT/.claude/parallel/queue.md")"
+head -n 1 "$IT/.claude/parallel/queue.md" | grep -Eq '^\| lane \| row \| state \| starts when \| reviewer \| notes \| p \| starts \| serial \| needs \|$' || fail "queue.md header: $(cat "$IT/.claude/parallel/queue.md")"
 grep -q '^```' "$IT/.claude/parallel/queue.md" && fail "queue.md kept the fence"
 [ ! -e "$IT/.claude/parallel/leases.tsv" ] || fail "init-tick took a lease"
 ok
@@ -2154,7 +2159,7 @@ ok
 
 CASE="tick-prompt template: every close-tasks.sh, lanes.sh, merge-queue.sh, lease.sh, runner.sh and human-questions.sh subcommand it cites appears in that script's usage"
 TICKT="$PLUGIN_ROOT/skills/orchestrate-parallel-agents/references/tick-prompt.md"
-for sub in "close-tasks.sh next" "close-tasks.sh mark" "human-questions.sh add" "human-questions.sh list" "human-questions.sh due" "lanes.sh create" "merge-queue.sh land" "lease.sh acquire" "lease.sh release" "runner.sh start" "runner.sh resume" "runner.sh status" "runner.sh tick"; do
+for sub in "close-tasks.sh next" "close-tasks.sh mark" "human-questions.sh add" "human-questions.sh list" "human-questions.sh due" "lanes.sh create" "merge-queue.sh land" "lease.sh acquire" "lease.sh release" "runner.sh start" "runner.sh resume" "runner.sh status" "runner.sh tick" "tick.sh pick" "tick.sh queue-columns"; do
   grep -q "scripts/$sub" "$TICKT" || fail "template does not cite $sub"
   script="${sub% *}"; word="${sub#* }"
   run bash "$PLUGIN_ROOT/scripts/$script"
@@ -2162,7 +2167,7 @@ for sub in "close-tasks.sh next" "close-tasks.sh mark" "human-questions.sh add" 
 done
 grep -o 'scripts/[a-z-]*\.sh [a-z-]*' "$TICKT" | sort -u | while read -r p w; do
   script="${p#scripts/}"
-  case "$script" in close-tasks.sh|lanes.sh|merge-queue.sh|lease.sh|runner.sh|loop-runner.sh|human-questions.sh) ;; *) echo "unexpected script $script" >&2; exit 1 ;; esac
+  case "$script" in close-tasks.sh|lanes.sh|merge-queue.sh|lease.sh|runner.sh|loop-runner.sh|human-questions.sh|tick.sh) ;; *) echo "unexpected script $script" >&2; exit 1 ;; esac
   [ -f "$PLUGIN_ROOT/$p" ] || { echo "missing $p" >&2; exit 1; }
 done || fail "the template cites a script that does not exist"
 ok
@@ -2192,6 +2197,617 @@ printf '%s\n' "$OUT" | grep -q '^doctor: loop fail .*still held by loop-runner' 
 printf 'orchestrator\thuman\t%s\t%s\n' "$(( $(date +%s) - 7200 ))" "$(( $(date +%s) - 14000 ))" > "$st/leases.tsv"
 loop_doctor "$DL" "$st"
 printf '%s\n' "$OUT" | grep -q '^doctor: loop fail' && fail "only a loop-runner hold is the loop's: $OUT"
+ok
+
+
+# ── tick.sh: off switch, lock, failure report, kicks ────────────────────────
+TICK="$PLUGIN_ROOT/scripts/tick.sh"
+TICK_CFG='{"pipeline":{"loop":{"tick_allowed_tools":"Read,Edit"},"parallel":{"gate_command":"sh test.sh"}}}'
+# tick_repo <name> [project.json body]: a repo with a tick prompt and a tick allowlist.
+tick_repo() {
+  local d; d="$(loop_repo "$1" "${2:-$TICK_CFG}")"
+  mkdir -p "$d/.claude/parallel"
+  printf 'tick prompt\n' > "$d/.claude/tick.md"
+  printf '%s' "$d"
+}
+# run_tick <repo> <subcommand> [ENV=VALUE...]: one tick.sh call against that repo, with the fake claude.
+run_tick() {
+  local r="$1" sub="$2"; shift 2
+  run env -u CLAUDE_PROJECT_DIR PARALLEL_STATE_DIR="$r/.claude/parallel" RUNNER_CLAUDE_BIN="$FAKELOOP" FAKE_LOG="$r/.claude/fake.log" TICK_HOUR=2026010101 "$@" \
+    bash -c "cd '$r' && bash '$TICK' $sub"
+}
+tick_runners() { find "$1/.claude/parallel/runners" -maxdepth 1 -name 'tick-*' 2>/dev/null | wc -l | tr -d ' '; }
+tick_log_count() { grep -c " tick $2" "$1/.claude/parallel/tick.log" 2>/dev/null || true; }
+
+CASE="tick pause: STOP present means no lock, no runner, exit 0 and one paused line per hour; resume removes it"
+TK="$(tick_repo tick1)"
+run_tick "$TK" "pause --reason maintenance"
+expect_rc "$RC" 0 "$OUT"
+grep -q '^reason: maintenance$' "$TK/.claude/parallel/STOP" || fail "STOP has no reason: $(cat "$TK/.claude/parallel/STOP")"
+grep -q '^by: .' "$TK/.claude/parallel/STOP" || fail "STOP has no by line"
+grep -q '^at: 20' "$TK/.claude/parallel/STOP" || fail "STOP has no at line"
+grep -q '^all: no$' "$TK/.claude/parallel/STOP" || fail "STOP all line"
+run_tick "$TK" run
+expect_rc "$RC" 0 "$OUT"
+run_tick "$TK" run
+expect_rc "$RC" 0 "$OUT"
+[ ! -e "$TK/.claude/parallel/tick.lock.d" ] || fail "a paused run took the lock"
+[ "$(tick_runners "$TK")" = 0 ] || fail "a paused run started a runner"
+[ "$(tick_log_count "$TK" paused)" = 1 ] || fail "expected one paused line: $(cat "$TK/.claude/parallel/tick.log")"
+grep -q 'paused: maintenance' "$TK/.claude/parallel/tick.log" || fail "paused line lacks the reason"
+run_tick "$TK" run TICK_HOUR=2026010102
+[ "$(tick_log_count "$TK" paused)" = 2 ] || fail "a new hour should log paused again"
+run_tick "$TK" status
+printf '%s\n' "$OUT" | sed -n 1p | grep -q '^PAUSED since 20.* by .*: maintenance$' || fail "status first line: $OUT"
+run_tick "$TK" "status --json"
+printf '%s' "$OUT" | grep -q '"paused": true' || fail "status --json: $OUT"
+run_tick "$TK" resume
+[ ! -e "$TK/.claude/parallel/STOP" ] || fail "resume left the STOP file"
+grep -q ' tick resume by=' "$TK/.claude/parallel/tick.log" || fail "resume was not logged"
+run_tick "$TK" status
+if printf '%s\n' "$OUT" | grep -q '^PAUSED'; then fail "status still says PAUSED after resume: $OUT"; fi
+ok
+
+CASE="tick run: a live lock holder makes the run a no-op; a dead holder's lock is reaped and the tick runs"
+TK="$(tick_repo tick2)"
+mkdir -p "$TK/.claude/parallel/tick.lock.d"
+sleep 30 & holder=$!
+printf '%s\n' "$holder" > "$TK/.claude/parallel/tick.lock.d/pid"
+run_tick "$TK" run
+expect_rc "$RC" 0 "$OUT"
+[ "$(tick_runners "$TK")" = 0 ] || fail "a busy run started a runner"
+[ "$(tick_log_count "$TK" busy)" = 1 ] || fail "expected a busy line: $(cat "$TK/.claude/parallel/tick.log")"
+[ "$(cat "$TK/.claude/parallel/tick.lock.d/pid")" = "$holder" ] || fail "the live holder's lock was touched"
+kill "$holder" 2>/dev/null || true; wait "$holder" 2>/dev/null || true
+run_tick "$TK" run
+expect_rc "$RC" 0 "$OUT"
+grep -q 'reaped a dead holder' "$TK/.claude/parallel/tick.log" || fail "no reap line: $(cat "$TK/.claude/parallel/tick.log")"
+[ "$(tick_runners "$TK")" = 1 ] || fail "the tick did not run after the reap"
+[ ! -e "$TK/.claude/parallel/tick.lock.d" ] || fail "the lock outlived the run"
+[ -z "$(find "$TK/.claude/parallel" -maxdepth 1 -name 'tick.lock.d.stale.*')" ] || fail "the renamed stale lock was left behind"
+[ -f "$TK/.claude/parallel/tick.enabled" ] || fail "run did not write tick.enabled"
+grep -q 'tick prompt' "$TK/.claude/fake.log" || fail "the tick prompt did not reach the runner"
+grep -q 'Read,Edit' "$TK/.claude/fake.log" || fail "the tick allowlist did not reach the runner: $(cat "$TK/.claude/fake.log")"
+ok
+
+CASE="tick run: a failure in the script's own steps adds one HUMAN.md item and frees the lock; a failed model tick adds none"
+TK="$(tick_repo tick3)"
+run_tick "$TK" run TICK_FAIL_STEP=probe
+expect_rc "$RC" 7 "$OUT"
+grep -q 'tick failed: probe exit 7' "$TK/HUMAN.md" || fail "no HUMAN.md item: $(cat "$TK/HUMAN.md" 2>/dev/null)"
+[ "$(grep -c 'tick failed: probe exit 7' "$TK/HUMAN.md")" = 1 ] || fail "more than one item"
+[ ! -e "$TK/.claude/parallel/tick.lock.d" ] || fail "the failed run left its lock"
+grep -q ' tick failed: probe exit 7' "$TK/.claude/parallel/tick.log" || fail "the failure was not logged"
+TK="$(tick_repo tick3b)"
+run_tick "$TK" run RUNNER_CLAUDE_BIN=/bin/false
+expect_rc "$RC" 0 "$OUT"
+grep -q ' tick ran .*exit=[1-9]' "$TK/.claude/parallel/tick.log" || fail "a failed model tick should log its exit: $(cat "$TK/.claude/parallel/tick.log")"
+[ ! -e "$TK/HUMAN.md" ] || fail "a failed model tick added a HUMAN.md item"
+ok
+
+CASE="tick run: no tick prompt, or no allowlist, logs not-configured and exits 0 with no HUMAN.md item"
+TK="$(loop_repo tick4 "$TICK_CFG")"
+run_tick "$TK" run
+expect_rc "$RC" 0 "$OUT"
+[ "$(tick_log_count "$TK" not-configured)" = 1 ] || fail "no prompt: $(cat "$TK/.claude/parallel/tick.log")"
+TK="$(tick_repo tick4b '{}')"
+run_tick "$TK" run
+expect_rc "$RC" 0 "$OUT"
+grep -q 'not-configured: neither' "$TK/.claude/parallel/tick.log" || fail "no allowlist: $(cat "$TK/.claude/parallel/tick.log")"
+[ ! -e "$TK/HUMAN.md" ] && [ "$(tick_runners "$TK")" = 0 ] || fail "a not-configured run did something"
+ok
+
+CASE="tick kick: the fifth kick in an hour is skipped at cap 4; a kick during a running tick does not count; cap 0 skips all"
+TK="$(tick_repo tick5)"
+: > "$TK/.claude/parallel/tick.enabled"
+mkdir -p "$TK/.claude/parallel/tick.lock.d"
+sleep 30 & holder=$!
+printf '%s\n' "$holder" > "$TK/.claude/parallel/tick.lock.d/pid"
+run_tick "$TK" kick
+expect_rc "$RC" 0 "$OUT"
+[ ! -e "$TK/.claude/parallel/tick-kicks" ] || fail "a kick during a running tick was counted"
+kill "$holder" 2>/dev/null || true; wait "$holder" 2>/dev/null || true
+rm -rf "$TK/.claude/parallel/tick.lock.d"
+for n in 1 2 3 4; do
+  run_tick "$TK" kick
+  expect_rc "$RC" 0 "$OUT"
+  sleep 1
+done
+[ "$(tick_runners "$TK")" = 4 ] || fail "expected 4 tick runners, got $(tick_runners "$TK")"
+run_tick "$TK" kick
+expect_rc "$RC" 0 "$OUT"
+[ "$(tick_runners "$TK")" = 4 ] || fail "the fifth kick ran"
+grep -q 'kick skipped: cap 4/h' "$TK/.claude/parallel/tick.log" || fail "no cap line: $(cat "$TK/.claude/parallel/tick.log")"
+run_tick "$TK" kick TICK_HOUR=2026010102
+[ "$(tick_runners "$TK")" = 5 ] || fail "a new hour should allow a kick"
+TK="$(tick_repo tick5b '{"pipeline":{"loop":{"kicks_per_hour":0,"tick_allowed_tools":"Read"}}}')"
+: > "$TK/.claude/parallel/tick.enabled"
+run_tick "$TK" kick
+grep -q 'kick skipped: cap 0/h' "$TK/.claude/parallel/tick.log" || fail "cap 0 should skip: $(cat "$TK/.claude/parallel/tick.log")"
+[ "$(tick_runners "$TK")" = 0 ] || fail "cap 0 started a tick"
+ok
+
+CASE="tick kick: a repo with no tick.enabled creates no file, a pause does not opt in, and a paused repo is left alone"
+TK="$(tick_repo tick6)"
+run_tick "$TK" kick
+expect_rc "$RC" 0 "$OUT"
+[ "$(tick_runners "$TK")" = 0 ] || fail "a kick with no tick.enabled started a tick"
+[ -z "$(ls -A "$TK/.claude/parallel")" ] || fail "a kick with no tick.enabled created files: $(ls -A "$TK/.claude/parallel")"
+run_tick "$TK" "pause --reason y"
+run_tick "$TK" resume
+run_tick "$TK" kick
+[ "$(tick_runners "$TK")" = 0 ] && [ ! -e "$TK/.claude/parallel/tick.enabled" ] || fail "pause/resume opted the repo into kicks"
+: > "$TK/.claude/parallel/tick.enabled"
+run_tick "$TK" "pause --reason x"
+run_tick "$TK" kick
+[ "$(tick_runners "$TK")" = 0 ] || fail "a kick ran while paused"
+ok
+
+CASE="runner.sh: a lane runner's exit kicks the tick detached, never without tick.enabled (a pause does not opt in), never for a tick-* runner, and the exit code is unchanged"
+TK="$(tick_repo tick7)"
+run env -u CLAUDE_PROJECT_DIR PARALLEL_STATE_DIR="$TK/.claude/parallel" RUNNER_CLAUDE_BIN="$FAKELOOP" FAKE_LOG="$TK/.claude/fake.log" \
+  bash -c "cd '$TK' && bash '$RUNNER' start w1 --prompt hi --allowed-tools Read"
+expect_rc "$RC" 0 "$OUT"
+sleep 1
+[ "$(tick_runners "$TK")" = 0 ] || fail "a repo with no tick.enabled was kicked"
+run_tick "$TK" "pause --reason z"
+run_tick "$TK" resume
+run env -u CLAUDE_PROJECT_DIR PARALLEL_STATE_DIR="$TK/.claude/parallel" RUNNER_CLAUDE_BIN="$FAKELOOP" FAKE_LOG="$TK/.claude/fake.log"   bash -c "cd '$TK' && bash '$RUNNER' start w1b --prompt hi --allowed-tools Read"
+expect_rc "$RC" 0 "$OUT"
+sleep 1
+[ "$(tick_runners "$TK")" = 0 ] || fail "a pause opted the repo into kicks"
+[ ! -e "$TK/.claude/parallel/tick-kicks" ] || fail "a kick counter was written after a pause"
+: > "$TK/.claude/parallel/tick.enabled"
+run env -u CLAUDE_PROJECT_DIR PARALLEL_STATE_DIR="$TK/.claude/parallel" RUNNER_CLAUDE_BIN="$FAKELOOP" FAKE_LOG="$TK/.claude/fake.log" \
+  bash -c "cd '$TK' && bash '$RUNNER' start w2 --prompt hi --allowed-tools Read"
+expect_rc "$RC" 0 "$OUT"
+waited=0
+until [ -n "$(find "$TK/.claude/parallel/runners" -maxdepth 2 -path '*tick-*' -name verdict.json 2>/dev/null | head -n 1)" ]; do
+  waited=$((waited + 1)); [ "$waited" -le 75 ] || fail "the exit kick never ran a tick: $(cat "$TK/.claude/parallel/tick.log")"
+  sleep 0.2
+done
+sleep 1
+[ "$(tick_runners "$TK")" = 1 ] || fail "expected exactly one kicked tick, got $(tick_runners "$TK")"
+ok
+
+CASE="tick cron-lines: prints the hourly line for this repo and installs or writes nothing"
+TK="$(tick_repo tick8)"
+run_tick "$TK" cron-lines
+expect_rc "$RC" 0 "$OUT"
+printf '%s' "$OUT" | grep -Eq '^0 \* \* \* \* cd ".+" && bash ".+tick\.sh" run >> \.claude/parallel/tick\.log 2>&1$' || fail "line: $OUT"
+[ ! -e "$TK/.claude/parallel/tick.log" ] && [ ! -e "$TK/.claude/parallel/STOP" ] || fail "cron-lines wrote a file"
+ok
+
+CASE="tick.sh usage names every subcommand and an unknown one is exit 2"
+run bash "$TICK"
+expect_rc "$RC" 2 "$OUT"
+for word in pause resume status run kick cron-lines; do
+  printf '%s' "$OUT" | grep -Eq "tick.sh $word( |\$)" || fail "tick.sh usage has no '$word': $OUT"
+done
+run bash "$TICK" nonsense
+assert_rc "$RC" 2 "$OUT"
+
+# ── merge-queue guardrails ───────────────────────────────────────────────────
+export PARALLEL_STATE_DIR="$ROOT_TMP/state-guard"
+GATE_COUNT="$ROOT_TMP/gate-count"
+
+CASE="merge-queue: a held target index.lock refuses before any gate output exists (exit 6, refused-target-busy)"
+GR="$(new_repo guard1)"
+GL="$(mk_lane "$GR" g1)"
+lane_commit "$GL" g.txt g
+: > "$GR/.git/index.lock"
+rm -f "$GATE_COUNT"
+run bash -c "cd '$GR' && bash '$MQ' land lane/g1 --test-cmd \"echo x >> '$GATE_COUNT'; sh test.sh\""
+expect_rc "$RC" 6 "$OUT"
+printf '%s' "$OUT" | grep -q 'index is locked' || fail "no lock message: $OUT"
+[ ! -e "$GATE_COUNT" ] || fail "the gate ran despite the lock"
+[ ! -d "$PARALLEL_STATE_DIR/merge-queue.logs" ] || [ -z "$(ls "$PARALLEL_STATE_DIR/merge-queue.logs")" ] || fail "a gate log exists"
+grep -q '"result": "refused-target-busy"' "$PARALLEL_STATE_DIR/merge-queue.verdict.json" || fail "verdict: $(cat "$PARALLEL_STATE_DIR/merge-queue.verdict.json")"
+tail -1 "$PARALLEL_STATE_DIR/merge-queue.jsonl" | grep -q '"result":"refused-target-busy"' || fail "not logged"
+grep -q '"result":"refused-target-busy"' "$PARALLEL_STATE_DIR/events.v1.jsonl" || fail "no queue.attempt event"
+[ "$(git -C "$GR" rev-parse main)" = "$(git -C "$GR" rev-parse HEAD)" ] && [ ! -e "$GR/g.txt" ] || fail "main moved"
+rm -f "$GR/.git/index.lock"
+ok
+
+CASE="merge-queue: a lock that appears during the gate and clears is retried at the checkout update; the gate runs once"
+GL2="$(mk_lane "$GR" g2)"
+lane_commit "$GL2" g2.txt g2
+rm -f "$GATE_COUNT"
+run env MERGE_QUEUE_LOCK_RETRY_S=2 bash -c "cd '$GR' && bash '$MQ' land lane/g2 --test-cmd \"echo x >> '$GATE_COUNT'; : > '$GR/.git/index.lock'; (sleep 1; rm -f '$GR/.git/index.lock') >/dev/null 2>&1 & sh test.sh\""
+expect_rc "$RC" 0 "$OUT"
+printf '%s' "$OUT" | grep -q 'retrying the checkout update' || fail "no retry line: $OUT"
+printf '%s' "$OUT" | grep -q 'LANDED' || fail "not landed: $OUT"
+[ "$(wc -l < "$GATE_COUNT" | tr -d ' ')" = 1 ] || fail "the gate ran again"
+[ -f "$GR/g2.txt" ] || fail "the folder was not moved forward"
+ok
+
+CASE="merge-queue: a gate_timeout_s that is not a whole number is refused (exit 7) and the key defaults to no limit"
+TR="$(new_repo guard2)"
+TL="$(mk_lane "$TR" t1)"
+lane_commit "$TL" t.txt t
+mkdir -p "$TR/.claude"
+printf '{"pipeline":{"parallel":{"gate_timeout_s":"soon"}}}\n' > "$TR/.claude/project.json"
+run bash -c "cd '$TR' && bash '$MQ' land lane/t1 --test-cmd 'sh test.sh' --dry-run"
+expect_rc "$RC" 7 "$OUT"
+printf '{"pipeline":{"parallel":{}}}\n' > "$TR/.claude/project.json"
+run bash -c "cd '$TR' && bash '$MQ' land lane/t1 --test-cmd 'sleep 3; sh test.sh' --dry-run"
+expect_rc "$RC" 0 "$OUT"
+ok
+
+CASE="merge-queue: a gate past gate_timeout_s is killed with its process group (tests-timeout, exit 4); no child survives"
+if command -v setsid >/dev/null 2>&1; then
+  printf '{"pipeline":{"parallel":{"gate_timeout_s":2}}}\n' > "$TR/.claude/project.json"
+  printf '#!/bin/sh\nsleep 300 &\necho $! > "$CHILD_PID_FILE"\nsleep 300\n' > "$ROOT_TMP/slow-gate.sh"
+  rm -f "$ROOT_TMP/child.pid"
+  before="$(git -C "$TR" rev-parse main)"
+  t0="$(date +%s)"
+  run env CHILD_PID_FILE="$ROOT_TMP/child.pid" bash -c "cd '$TR' && bash '$MQ' land lane/t1 --test-cmd \"sh '$ROOT_TMP/slow-gate.sh'\""
+  expect_rc "$RC" 4 "$OUT"
+  [ "$(( $(date +%s) - t0 ))" -lt 60 ] || fail "the gate was not cut short"
+  printf '%s' "$OUT" | grep -q 'TESTS TIMED OUT after 2s' || fail "no timeout line: $OUT"
+  grep -q '"result": "tests-timeout"' "$PARALLEL_STATE_DIR/merge-queue.verdict.json" || fail "verdict: $(cat "$PARALLEL_STATE_DIR/merge-queue.verdict.json")"
+  tail -1 "$PARALLEL_STATE_DIR/merge-queue.jsonl" | grep -q '"result":"tests-timeout"' || fail "not logged"
+  grep -q '"result":"tests-timeout"' "$PARALLEL_STATE_DIR/events.v1.jsonl" || fail "no queue.attempt event"
+  [ -s "$ROOT_TMP/child.pid" ] || fail "the gate never started its child"
+  if kill -0 "$(cat "$ROOT_TMP/child.pid")" 2>/dev/null; then fail "the gate's child survived the timeout"; fi
+  [ "$(git -C "$TR" rev-parse main)" = "$before" ] || fail "main moved"
+  [ -z "$(bash "$LEASE" list 2>/dev/null)" ] || fail "the queue lease was left behind: $(bash "$LEASE" list)"
+  ok
+else
+  echo "[skip] $CASE: setsid is not installed on this host"
+fi
+
+CASE="merge-queue: --reland-on-moved rebases and tests once more when the target moved; without it exit 5; a second move is exit 5"
+cat > "$ROOT_TMP/mover.sh" <<'MOVER'
+#!/bin/sh
+n=$(cat "$MOVER_DIR/n" 2>/dev/null || echo 0); n=$((n + 1)); echo "$n" > "$MOVER_DIR/n"
+if [ "$n" -le "$MOVE_UNTIL" ]; then git -C "$MOVER_REPO" commit -q --allow-empty -m "other $n"; fi
+sh test.sh
+MOVER
+RR="$(new_repo guard3)"
+RL="$(mk_lane "$RR" r1)"
+lane_commit "$RL" r.txt r
+rm -rf "$ROOT_TMP/mv"; mkdir -p "$ROOT_TMP/mv"
+mq_move() {  # mq_move <move-until> <extra flags...>: land lane/<current> with the gate that moves main
+  local until="$1"; shift
+  rm -f "$ROOT_TMP/mv/n"
+  run env MOVER_DIR="$ROOT_TMP/mv" MOVER_REPO="$RR" MOVE_UNTIL="$until" bash -c "cd '$RR' && bash '$MQ' land $LANE_ARG --test-cmd \"sh '$ROOT_TMP/mover.sh'\" $*"
+}
+LANE_ARG=lane/r1
+mq_move 1
+expect_rc "$RC" 5 "$OUT"
+[ "$(cat "$ROOT_TMP/mv/n")" = 1 ] || fail "without the flag the gate must run once"
+lines="$(wc -l < "$PARALLEL_STATE_DIR/merge-queue.jsonl" | tr -d ' ')"
+mq_move 1 --reland-on-moved
+expect_rc "$RC" 0 "$OUT"
+printf '%s' "$OUT" | grep -q 'testing once more' || fail "no re-land line: $OUT"
+printf '%s' "$OUT" | grep -q 'LANDED' || fail "not landed: $OUT"
+[ "$(cat "$ROOT_TMP/mv/n")" = 2 ] || fail "want two gate runs, got $(cat "$ROOT_TMP/mv/n")"
+[ "$(wc -l < "$PARALLEL_STATE_DIR/merge-queue.jsonl" | tr -d ' ')" -eq "$((lines + 1))" ] || fail "want exactly one verdict line for the re-landed run"
+tail -1 "$PARALLEL_STATE_DIR/merge-queue.jsonl" | grep -q '"result":"landed"' || fail "last verdict is not landed"
+[ -f "$RR/r.txt" ] || fail "the lane did not land"
+RL2="$(mk_lane "$RR" r2)"
+lane_commit "$RL2" r2.txt r2
+LANE_ARG=lane/r2
+lines="$(wc -l < "$PARALLEL_STATE_DIR/merge-queue.jsonl" | tr -d ' ')"
+mq_move 99 --reland-on-moved
+expect_rc "$RC" 5 "$OUT"
+[ "$(cat "$ROOT_TMP/mv/n")" = 2 ] || fail "want exactly two gate runs before giving up, got $(cat "$ROOT_TMP/mv/n")"
+[ "$(wc -l < "$PARALLEL_STATE_DIR/merge-queue.jsonl" | tr -d ' ')" -eq "$((lines + 1))" ] || fail "want one verdict line"
+tail -1 "$PARALLEL_STATE_DIR/merge-queue.jsonl" | grep -q '"result":"target-moved"' || fail "last verdict is not target-moved"
+[ ! -e "$RR/r2.txt" ] || fail "the second lane landed"
+[ "$(git -C "$RR" worktree list | wc -l)" -eq 3 ] || fail "a temp worktree was left behind: $(git -C "$RR" worktree list)"
+ok
+
+CASE="events: tests-timeout counts as a failed gate in the report, and the usage text names the new flag and verdicts"
+TSD="$ROOT_TMP/state-timeout-report"
+run "$PYB" "$PLUGIN_ROOT/scripts/events.py" queue "$TSD" "$RR" ts=2026-01-01T00:00:00Z result=tests-timeout -- lane/none
+run "$PYB" "$PLUGIN_ROOT/scripts/events.py" queue "$TSD" "$RR" ts=2026-01-01T00:00:01Z result=refused-target-busy -- lane/none
+grep -q '"result":"tests-timeout"' "$TSD/events.v1.jsonl" && grep -q '"result":"refused-target-busy"' "$TSD/events.v1.jsonl" || fail "results rewritten to other: $(cat "$TSD/events.v1.jsonl")"
+run env PARALLEL_STATE_DIR="$TSD" bash "$RUNNER" report --json
+printf '%s' "$OUT" | "$PYB" -c '
+import json, sys
+t = json.load(sys.stdin)["totals"]
+assert t["queue_attempts"] == 2 and t["tests_failed"] == 1, t
+' || fail "report: $OUT"
+run bash "$MQ"
+printf '%s' "$OUT" | grep -q -- '--reland-on-moved' || fail "usage lacks --reland-on-moved: $OUT"
+grep -q -- '--reland-on-moved' "$PLUGIN_ROOT/skills/orchestrate-parallel-agents/references/tick-prompt.md" || fail "the tick prompt does not pass --reland-on-moved"
+run bash "$LANES"
+printf '%s' "$OUT" | grep -q 'lanes.sh sweep-locks' || fail "lanes usage lacks sweep-locks"
+ok
+
+# ── lanes.sh sweep-locks ──────────────────────────────────────────────────────
+CASE="lanes sweep-locks: an empty stale lock goes while git runs in a different worktree; a worktree with a git cwd, a non-empty lock and a fresh lock stay"
+if have_proc_cwd; then
+  SW="$(new_repo sweep1)"
+  LA="$(mk_lane "$SW" sw-a)"; LB="$(mk_lane "$SW" sw-b)"
+  mkdir -p "$ROOT_TMP/gitbin"; cp "$(command -v sleep)" "$ROOT_TMP/gitbin/git"
+  (cd "$LA" && exec "$ROOT_TMP/gitbin/git" 120) >/dev/null 2>&1 &
+  GP=$!
+  for _ in $(seq 1 50); do [ "$(cat "/proc/$GP/comm" 2>/dev/null)" = git ] && break; sleep 0.1; done
+  if [ "$(cat "/proc/$GP/comm" 2>/dev/null)" != git ]; then
+    kill "$GP" 2>/dev/null || true
+    echo "[skip] $CASE: this host's sleep cannot be renamed to look like a git process"
+  else
+    GDA="$(git -C "$LA" rev-parse --git-dir)"; GDB="$(git -C "$LB" rev-parse --git-dir)"; GDM="$SW/.git"
+    : > "$GDA/index.lock"; old_touch "$GDA/index.lock"
+    : > "$GDB/index.lock"; old_touch "$GDB/index.lock"
+    run bash -c "cd '$SW' && bash '$LANES' sweep-locks --dry-run"
+    expect_rc "$RC" 0 "$OUT"
+    [ -e "$GDA/index.lock" ] && [ -e "$GDB/index.lock" ] || fail "--dry-run removed a lock: $OUT"
+    printf '%s' "$OUT" | grep -q 'would remove stale .*sw-b/index.lock' || fail "dry-run did not name the lock: $OUT"
+    run bash -c "cd '$SW' && bash '$LANES' sweep-locks"
+    expect_rc "$RC" 0 "$OUT"
+    [ ! -e "$GDB/index.lock" ] || fail "the empty stale lock was not removed while git ran elsewhere: $OUT"
+    printf '%s' "$OUT" | grep -q 'removed stale .*sw-b/index.lock' || fail "the removal was not logged: $OUT"
+    [ -e "$GDA/index.lock" ] || fail "a lock in a worktree with a running git was removed: $OUT"
+    printf '%s' "$OUT" | grep -q 'kept .*sw-a/index.lock' || fail "no kept line: $OUT"
+    printf 'pid 1\n' > "$GDM/index.lock"; old_touch "$GDM/index.lock"
+    : > "$GDB/index.lock"
+    run bash -c "cd '$SW' && bash '$LANES' sweep-locks"
+    [ -e "$GDM/index.lock" ] || fail "a non-empty lock was removed"
+    printf '%s' "$OUT" | grep -q 'not empty and more than 10 minutes old' || fail "no warning for the non-empty lock: $OUT"
+    [ -e "$GDB/index.lock" ] || fail "a fresh lock was removed"
+    kill "$GP" 2>/dev/null || true; wait "$GP" 2>/dev/null || true
+    rm -f "$GDM/index.lock"
+    run bash -c "cd '$SW' && bash '$LANES' sweep-locks"
+    [ ! -e "$GDA/index.lock" ] || fail "the lock stayed after its git process ended: $OUT"
+    ok
+  fi
+else
+  echo "[skip] $CASE: no readable /proc/<pid>/cwd on this host (the older 10-minute rule is covered by the loop-runner case)"
+fi
+
+CASE="loop-runner --lane: pipeline.loop.lock_reaper false leaves a stale lock alone"
+LR="$(loop_repo lockoff1 '{"pipeline":{"loop":{"lock_reaper":false},"parallel":{"gate_command":"sh test.sh","runner":{"allowed_tools":"Read,Edit"}}}}' '- [ ] (P1) Some row')"
+: > "$LR/.git/index.lock"; old_touch "$LR/.git/index.lock"
+run_loop "$LR"
+expect_rc "$RC" 0 "$OUT"
+[ -e "$LR/.git/index.lock" ] || fail "the lock was removed with lock_reaper false: $OUT"
+printf '%s' "$OUT" | grep -q 'removed stale\|would remove\|left in place' && fail "the sweep still looked at locks: $OUT"
+ok
+
+CASE="tick run: a stale empty index.lock is swept before the model tick and logged; lock_reaper false leaves it"
+if have_proc_cwd || command -v pgrep >/dev/null 2>&1; then
+  TK="$(tick_repo tick9)"
+  : > "$TK/.git/index.lock"; old_touch "$TK/.git/index.lock"
+  run_tick "$TK" run
+  expect_rc "$RC" 0 "$OUT"
+  [ ! -e "$TK/.git/index.lock" ] || fail "the stale lock stayed: $(cat "$TK/.claude/parallel/tick.log")"
+  grep -q 'tick locks: removed stale .*index.lock' "$TK/.claude/parallel/tick.log" || fail "removal not logged: $(cat "$TK/.claude/parallel/tick.log")"
+  [ "$(tick_runners "$TK")" = 1 ] || fail "the tick did not run after the sweep"
+  TK="$(tick_repo tick10 '{"pipeline":{"loop":{"tick_allowed_tools":"Read,Edit","lock_reaper":false},"parallel":{"gate_command":"sh test.sh"}}}')"
+  : > "$TK/.git/index.lock"; old_touch "$TK/.git/index.lock"
+  run_tick "$TK" run
+  expect_rc "$RC" 0 "$OUT"
+  [ -e "$TK/.git/index.lock" ] || fail "the lock was removed with lock_reaper false"
+  ok
+else
+  echo "[skip] $CASE: neither /proc/<pid>/cwd nor pgrep on this host"
+fi
+
+# ── tick.sh pick --dry-run, queue-columns and the shadow log ────────────────
+HUMAN="$PLUGIN_ROOT/scripts/human-questions.sh"
+PICK_HEAD='| lane | row | state | starts when | reviewer | notes | p | starts | serial | needs |'
+PICK_SEP='|---|---|---|---|---|---|---|---|---|---|'
+# pick_repo <name> [max_writers]: a tick repo with an empty queue table that has the picker's columns.
+pick_repo() {
+  local d; d="$(tick_repo "$1" "{\"pipeline\":{\"loop\":{\"tick_allowed_tools\":\"Read,Edit\"},\"parallel\":{\"gate_command\":\"sh test.sh\",\"max_writers\":${2:-9}}}}")"
+  mkdir -p "$d/.claude/parallel/briefs"
+  printf '%s\n%s\n' "$PICK_HEAD" "$PICK_SEP" > "$d/.claude/parallel/queue.md"
+  printf '%s' "$d"
+}
+# qrow <repo> <lane> <state> <p> <starts> [serial] [needs]
+qrow() { printf '| %s | row-%s | %s | free text | sonnet | | %s | %s | %s | %s |\n' "$2" "$2" "$3" "$4" "$5" "${6:-}" "${7:-}" >> "$1/.claude/parallel/queue.md"; }
+# brief <repo> <lane> <glob>...: a brief whose `## You own` list is those globs.
+brief() {
+  local r="$1" l="$2"; shift 2
+  { printf '# Brief: @%s\n\n## Goal\nx\n\n## You own (the only paths you may change)\n' "$l"; for g in "$@"; do printf -- '- %s\n' "$g"; done; printf '\n## You must not touch\n- src/other/**\n'; } > "$r/.claude/parallel/briefs/$l.md"
+}
+# pick_json <repo> [ENV=VALUE...]: the dry-run answer, with RC and OUT set.
+pick_json() { local r="$1"; shift; run_tick "$r" "pick --dry-run --json" "$@"; }
+picked() { printf '%s' "$OUT" | grep -q "\"started\": \[$1\]" || fail "started is not [$1]: $OUT"; }
+skipped_as() { printf '%s' "$OUT" | grep -q "{\"lane\": \"$1\", \"reason\": \"$2\"}" || fail "$1 was not skipped as $2: $OUT"; }
+
+CASE="tick pick: each starts form, attended, priority order and file order"
+PK="$(pick_repo pick1)"
+qrow "$PK" a QUEUED 5 now;                              brief "$PK" a 'src/a/**'
+qrow "$PK" b QUEUED 1 after:zed;                        brief "$PK" b 'src/b/**'
+qrow "$PK" c QUEUED 2 after:d,e;                        brief "$PK" c 'src/c/**'
+qrow "$PK" d DONE\ abc123 1 now
+qrow "$PK" e DONE\ def456 1 now
+qrow "$PK" f QUEUED 3 'not-before:2099-01-01T00:00Z';   brief "$PK" f 'src/f/**'
+qrow "$PK" g QUEUED 3 'not-before:2000-01-01T00:00Z';   brief "$PK" g 'src/g/**'
+qrow "$PK" h QUEUED 2 attended;                         brief "$PK" h 'src/h/**'
+qrow "$PK" i QUEUED 2 NOW;                              brief "$PK" i 'src/i/**'
+pick_json "$PK"
+expect_rc "$RC" 0 "$OUT"
+picked '"c", "i", "g", "a"'
+skipped_as b 'waiting:after:zed'
+skipped_as f 'waiting:not-before:2099-01-01T00:00Z'
+skipped_as h 'waiting:attended'
+run_tick "$PK" "pick --dry-run"
+expect_rc "$RC" 0 "$OUT"
+printf '%s\n' "$OUT" | grep -q '^would start: c, i, g, a$' || fail "text form: $OUT"
+printf '%s\n' "$OUT" | grep -q '^skip h: waiting:attended$' || fail "text form lacks the skip: $OUT"
+cmp -s "$PK/.claude/parallel/queue.md" "$PK/.claude/parallel/queue.md" && [ ! -e "$PK/.claude/parallel/runners" ] || fail "the dry run started or wrote something"
+ok
+
+CASE="tick pick: a needs id blocks only while it is open in HUMAN.md"
+PK="$(pick_repo pick2)"
+run bash "$HUMAN" add --question "which way?" --file "$PK/HUMAN.md"
+expect_rc "$RC" 0 "$OUT"
+qrow "$PK" a QUEUED 1 now '' Q1;       brief "$PK" a 'src/a/**'
+qrow "$PK" b QUEUED 2 now '' Q1,Q99;   brief "$PK" b 'src/b/**'
+qrow "$PK" c QUEUED 3 now '' Q99;      brief "$PK" c 'src/c/**'
+pick_json "$PK"
+expect_rc "$RC" 0 "$OUT"
+picked '"c"'
+skipped_as a 'needs:Q1'
+skipped_as b 'needs:Q1'
+run bash "$HUMAN" close --id Q1 --reason "answered elsewhere" --source test --file "$PK/HUMAN.md"
+expect_rc "$RC" 0 "$OUT"
+pick_json "$PK"
+picked '"a", "b", "c"'
+ok
+
+CASE="tick pick: an owned-path overlap skips against a live lane and against a lane this pass starts; a missing brief and an empty list are named"
+PK="$(pick_repo pick3)"
+qrow "$PK" live1 RUNNING 1 now;          brief "$PK" live1 'src/live/**'
+qrow "$PK" a QUEUED 1 now;               brief "$PK" a 'src/live/x.py'
+qrow "$PK" b QUEUED 2 now;               brief "$PK" b 'docs/**' '`web/*.ts` and more'
+qrow "$PK" c QUEUED 3 now;               brief "$PK" c 'web/app.ts'
+qrow "$PK" d QUEUED 4 now
+qrow "$PK" e QUEUED 5 now;               printf '# Brief: @e\n\n## Goal\nx\n' > "$PK/.claude/parallel/briefs/e.md"
+qrow "$PK" f QUEUED 6 now;               brief "$PK" f 'src/clean/**'
+pick_json "$PK"
+expect_rc "$RC" 0 "$OUT"
+picked '"b", "f"'
+skipped_as a 'overlap:live1'
+skipped_as c 'overlap:b'
+skipped_as d 'no-brief'
+skipped_as e 'no-owned-paths'
+printf '%s' "$OUT" | grep -q '"live": \["live1"\]' || fail "live lanes: $OUT"
+ok
+
+CASE="tick pick: the writer cap counts live queue rows and a lane with no queue row; the default cap is 2"
+PK="$(pick_repo pick4 2)"
+qrow "$PK" r1 'IN REVIEW' 1 now
+qrow "$PK" a QUEUED 1 now; brief "$PK" a 'src/a/**'
+qrow "$PK" b QUEUED 2 now; brief "$PK" b 'src/b/**'
+pick_json "$PK"
+picked '"a"'
+skipped_as b cap
+PK="$(pick_repo pick4b 3)"
+qrow "$PK" a QUEUED 1 now; brief "$PK" a 'src/a/**'
+run bash -c "cd '$PK' && bash '$LANES' create stray --no-task-row"
+expect_rc "$RC" 0 "$OUT"
+pick_json "$PK"
+printf '%s' "$OUT" | grep -q '"live": \["stray"\]' || fail "a lane with no queue row is live: $OUT"
+picked '"a"'
+rm -f "$PK/.claude/project.json"
+qrow "$PK" b QUEUED 2 now; brief "$PK" b 'src/b/**'
+qrow "$PK" c QUEUED 3 now; brief "$PK" c 'src/c/**'
+pick_json "$PK"
+picked '"a"'
+skipped_as b cap
+skipped_as c cap
+ok
+
+CASE="tick pick: one live lane per serial class, live or about to start"
+PK="$(pick_repo pick5)"
+qrow "$PK" a QUEUED 1 now db;  brief "$PK" a 'db/a/**'
+qrow "$PK" b QUEUED 2 now db;  brief "$PK" b 'db/b/**'
+qrow "$PK" c QUEUED 3 now;     brief "$PK" c 'db/c/**'
+qrow "$PK" d QUEUED 4 now ui;  brief "$PK" d 'ui/d/**'
+pick_json "$PK"
+picked '"a", "c", "d"'
+skipped_as b 'serial:db'
+PK="$(pick_repo pick5b)"
+qrow "$PK" run1 RUNNING 1 now db
+qrow "$PK" a QUEUED 1 now db;  brief "$PK" a 'db/a/**'
+pick_json "$PK"
+picked ''
+skipped_as a 'serial:db'
+ok
+
+CASE="tick pick: an unparsed cell, a row naming two lanes and a bad needs cell are skipped as unparsed with exit 0"
+PK="$(pick_repo pick6)"
+qrow "$PK" a QUEUED 1 'whenever';      brief "$PK" a 'src/a/**'
+qrow "$PK" 'b, c' QUEUED 1 now;        brief "$PK" b 'src/b/**'
+qrow "$PK" d QUEUED 1 now '' 'Q1 Q2';  brief "$PK" d 'src/d/**'
+qrow "$PK" e QUEUED x now;             brief "$PK" e 'src/e/**'
+qrow "$PK" ok QUEUED 1 now;            brief "$PK" ok 'src/ok/**'
+pick_json "$PK"
+expect_rc "$RC" 0 "$OUT"
+picked '"ok"'
+skipped_as a unparsed
+skipped_as 'b, c' unparsed
+skipped_as d unparsed
+skipped_as e unparsed
+ok
+
+CASE="tick pick: a queue table without the new columns reports every QUEUED row unparsed and exits 0; a missing queue file is empty"
+PK="$(tick_repo pick7)"
+mkdir -p "$PK/.claude/parallel/briefs"
+printf '| lane | row | state | starts when | reviewer | notes |\n|---|---|---|---|---|---|\n| a | r | QUEUED | now | s | |\n| b | r | RUNNING | now | s | |\n' > "$PK/.claude/parallel/queue.md"
+brief "$PK" a 'src/a/**'
+pick_json "$PK"
+expect_rc "$RC" 0 "$OUT"
+picked ''
+skipped_as a unparsed
+rm -f "$PK/.claude/parallel/queue.md"
+pick_json "$PK"
+expect_rc "$RC" 0 "$OUT"
+picked ''
+ok
+
+CASE="tick pick: without --dry-run it refuses with exit 2 and changes nothing"
+PK="$(pick_repo pick8)"
+qrow "$PK" a QUEUED 1 now; brief "$PK" a 'src/a/**'
+before="$(cat "$PK/.claude/parallel/queue.md")"
+run_tick "$PK" pick
+expect_rc "$RC" 2 "$OUT"
+printf '%s' "$OUT" | grep -q 'only --dry-run' || fail "no refusal message: $OUT"
+[ "$(cat "$PK/.claude/parallel/queue.md")" = "$before" ] || fail "the queue changed"
+[ ! -e "$PK/.claude/parallel/runners" ] || fail "a runner started"
+ok
+
+CASE="tick pick: a queue.md with Windows line endings reads the same"
+PK="$(pick_repo pick9)"
+qrow "$PK" a QUEUED 1 now; brief "$PK" a 'src/a/**'
+qrow "$PK" b QUEUED 2 'after:a'; brief "$PK" b 'src/b/**'
+sed -i 's/$/\r/' "$PK/.claude/parallel/queue.md"
+sed -i 's/$/\r/' "$PK/.claude/parallel/briefs/a.md"
+pick_json "$PK"
+expect_rc "$RC" 0 "$OUT"
+picked '"a"'
+skipped_as b 'waiting:after:a'
+ok
+
+CASE="tick queue-columns: adds the four columns after the last one, keeps the rows and CRLF endings, and a second run changes nothing"
+PK="$(tick_repo qc1)"
+mkdir -p "$PK/.claude/parallel"
+printf '# queue\n\n| lane | row | state | starts when | reviewer | notes |\r\n|------|-----|-------|-------------|----------|-------|\r\n| a | r | QUEUED | after a | s | note |\r\n| b | r | DONE abc | | s | |\r\n\ntrailing text\n' > "$PK/.claude/parallel/queue.md"
+run_tick "$PK" queue-columns
+expect_rc "$RC" 0 "$OUT"
+printf '%s' "$OUT" | grep -q 'added: p,starts,serial,needs' || fail "output: $OUT"
+head -n 3 "$PK/.claude/parallel/queue.md" | tail -n 1 | tr -d '\r' | grep -q '^| lane | row | state | starts when | reviewer | notes | p | starts | serial | needs |$' || fail "header: $(cat "$PK/.claude/parallel/queue.md")"
+grep -q '^| a | r | QUEUED | after a | s | note |  |  |  |  |'"$(printf '\r')"'$' "$PK/.claude/parallel/queue.md" || fail "row a: $(cat -A "$PK/.claude/parallel/queue.md")"
+grep -q '^trailing text$' "$PK/.claude/parallel/queue.md" || fail "text after the table was lost"
+cp "$PK/.claude/parallel/queue.md" "$PK/.claude/parallel/queue.before"
+run_tick "$PK" queue-columns
+expect_rc "$RC" 0 "$OUT"
+printf '%s' "$OUT" | grep -q unchanged || fail "second run: $OUT"
+cmp -s "$PK/.claude/parallel/queue.md" "$PK/.claude/parallel/queue.before" || fail "a second run changed the file"
+rm -f "$PK/.claude/parallel/queue.before"
+run_tick "$(tick_repo qc2)" queue-columns
+expect_rc "$RC" 1 "$OUT"
+ok
+
+CASE="tick run: one shadow-log line per run records what the picker would start against what the model moved; a failing picker is logged and the tick still runs"
+PK="$(pick_repo shadow1)"
+qrow "$PK" a QUEUED 1 now; brief "$PK" a 'src/a/**'
+qrow "$PK" b QUEUED 2 attended; brief "$PK" b 'src/b/**'
+run_tick "$PK" run
+expect_rc "$RC" 0 "$OUT"
+[ "$(wc -l < "$PK/.claude/parallel/pick-shadow.log" | tr -d ' ')" = 1 ] || fail "want one shadow line: $(cat "$PK/.claude/parallel/pick-shadow.log" 2>&1)"
+grep -q '^[0-9TZ:-]* would-start=a moved=- agree=no$' "$PK/.claude/parallel/pick-shadow.log" || fail "line: $(cat "$PK/.claude/parallel/pick-shadow.log")"
+[ "$(tick_runners "$PK")" = 1 ] || fail "the tick did not run"
+sed -i 's/| QUEUED | free text | sonnet | | 1 | now/| RUNNING | free text | sonnet | | 1 | now/' "$PK/.claude/parallel/queue.md"
+run_tick "$PK" run TICK_HOUR=2026010102
+expect_rc "$RC" 0 "$OUT"
+[ "$(wc -l < "$PK/.claude/parallel/pick-shadow.log" | tr -d ' ')" = 2 ] || fail "want two shadow lines"
+tail -n 1 "$PK/.claude/parallel/pick-shadow.log" | grep -q 'would-start=- moved=- agree=yes$' || fail "second line: $(cat "$PK/.claude/parallel/pick-shadow.log")"
+PK="$(pick_repo shadow2)"
+qrow "$PK" a QUEUED 1 now; brief "$PK" a 'src/a/**'
+printf '| lane | state |\n| \377\376 | QUEUED |\n' >> "$PK/.claude/parallel/queue.md"
+run_tick "$PK" run
+expect_rc "$RC" 0 "$OUT"
+grep -q ' tick pick failed rc=' "$PK/.claude/parallel/tick.log" || fail "the picker failure was not logged: $(cat "$PK/.claude/parallel/tick.log")"
+grep -q 'pick-error=rc[0-9]* *$' "$PK/.claude/parallel/pick-shadow.log" || fail "shadow line: $(cat "$PK/.claude/parallel/pick-shadow.log")"
+[ "$(tick_runners "$PK")" = 1 ] || fail "a failing picker stopped the tick"
 ok
 
 echo

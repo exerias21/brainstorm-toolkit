@@ -117,6 +117,21 @@
 #     OR every path the lane changed already equals the lane's version on the
 #     target (a lane landed combined with other work). Lost content still refuses.
 #
+#   lanes.sh sweep-locks [--dry-run]
+#     Remove the stale git index.lock of the main worktree and of each lane worktree
+#     (<git-dir>/index.lock and <git-dir>/worktrees/*/index.lock), one worktree at a
+#     time. A lock held by a killed process blocks every commit in that folder until
+#     someone deletes it, and a busy repo almost always has some other git running,
+#     so "no git process anywhere" would never be true. Where /proc has per-process
+#     working directories (Linux, WSL), a lock goes only when it is empty, more than
+#     60 seconds old, and no `git` process has its working directory inside that
+#     worktree; a non-empty lock older than 10 minutes is only warned about. Where it
+#     does not (Git Bash, macOS) the older rule stands: a lock more than 10 minutes
+#     old goes only when no `git` process runs at all, and without pgrep it only
+#     warns. One line per decision. --dry-run says what would be removed and removes
+#     nothing. It is not gated by pipeline.loop.lock_reaper: the scripts that call it
+#     on a timer check that key first.
+#
 #   lanes.sh doctor [--keep] [--threshold-min N]
 #     Prove the repo is ready for lanes before the first real one. Creates a
 #     trial lane `onboard-trial` (--no-setup --no-task-row), runs lane_setup
@@ -145,14 +160,14 @@
 # --target defaults to the branch checked out in the main worktree.
 set -euo pipefail
 
-usage() { sed -n '48,145p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
+usage() { sed -n '48,160p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
 
 [ $# -ge 1 ] || usage
 SUB="$1"; shift
 
 NAME=""; BASE=""; DIR=""; TARGET=""; FORCE=0; SETUP=1; OWNED=(); UNTIL=""
 SHA=""; VERDICT="accept"; NUMBER=""; REVIEWER_MODEL=""; STALE_AFTER=60
-BRIEF=""; TASK_ROW=1; KEEP=0; THRESH_MIN=5
+BRIEF=""; TASK_ROW=1; KEEP=0; THRESH_MIN=5; DRY=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --base)   BASE="${2:-}"; shift 2 ;;
@@ -174,6 +189,7 @@ while [ $# -gt 0 ]; do
               BRIEF="$2"; shift 2 ;;
     --no-task-row) TASK_ROW=0; shift ;;
     --keep)   KEEP=1; shift ;;
+    --dry-run) DRY=1; shift ;;
     --threshold-min) case "${2:-}" in ''|*[!0-9.]*|.|*.*.*) echo "lanes.sh: --threshold-min needs a number of minutes" >&2; exit 2 ;; esac
               awk -v t="$2" 'BEGIN{exit !(t > 0)}' || { echo "lanes.sh: --threshold-min must be above 0" >&2; exit 2; }
               THRESH_MIN="$2"; shift 2 ;;
@@ -775,6 +791,73 @@ doctor_main() {
   fi
 }
 
+# Where a process's working directory can be read (Linux and WSL). Git Bash has a /proc
+# that shows only its own emulated processes, so it does not count.
+have_proc_cwd() { [ "$(uname -s 2>/dev/null)" = Linux ] && [ -d /proc/self ] && [ -r /proc/self/cwd ]; }
+
+# Success when some `git` process has its working directory in or under $1.
+git_cwd_in() {
+  local p c d
+  d="$(cd "$1" 2>/dev/null && pwd -P)" || d="$1"
+  for p in /proc/[0-9]*; do
+    case "$(cat "$p/comm" 2>/dev/null || true)" in git|git-*) ;; *) continue ;; esac
+    c="$(readlink "$p/cwd" 2>/dev/null || true)"
+    case "$c" in "$d"|"$d"/*|"$1"|"$1"/*) return 0 ;; esac
+  done
+  return 1
+}
+
+# Seconds since $1 was last modified, empty when it cannot be read.
+file_age_s() {
+  local m now
+  m="$(stat -c %Y "$1" 2>/dev/null || stat -f %m "$1" 2>/dev/null || true)"
+  case "$m" in ''|*[!0-9]*) return 0 ;; esac
+  now="${LANES_NOW:-$(date +%s)}"
+  echo "$((now - m))"
+}
+
+sweep_locks() {
+  local gd f wt n age verb="removed" proc=0
+  gd="$(git -C "$MAIN" rev-parse --git-common-dir)"
+  case "$gd" in /*|[A-Za-z]:*) ;; *) gd="$MAIN/$gd" ;; esac
+  [ "$DRY" -eq 0 ] || verb="would remove"
+  have_proc_cwd && proc=1
+  for f in "$gd/index.lock" "$gd"/worktrees/*/index.lock; do
+    [ -f "$f" ] || continue
+    if [ "$proc" -eq 0 ]; then
+      [ -n "$(find "$f" -mmin +10 2>/dev/null)" ] || continue
+      if command -v pgrep >/dev/null 2>&1 && ! pgrep -x git >/dev/null 2>&1; then
+        [ "$DRY" -eq 1 ] || rm -f "$f"
+        echo "$verb stale $f"
+      else
+        echo "warning: $f is more than 10 minutes old; left in place (a git process may be running, or pgrep is missing)"
+      fi
+      continue
+    fi
+    if [ "$f" = "$gd/index.lock" ]; then wt="$MAIN"
+    else
+      n="${f%/index.lock}"
+      wt="$(sed -n '1s|/\.git$||p' "$n/gitdir" 2>/dev/null | tr -d '\r' || true)"
+    fi
+    if [ -z "$wt" ]; then echo "warning: $f has no readable worktree path; left in place"; continue; fi
+    if [ -s "$f" ]; then
+      if [ -n "$(find "$f" -mmin +10 2>/dev/null)" ]; then
+        echo "warning: $f is not empty and more than 10 minutes old; left in place (a person should look at it)"
+      fi
+      continue
+    fi
+    age="$(file_age_s "$f")"
+    case "$age" in ''|*[!0-9]*) continue ;; esac
+    [ "$age" -gt 60 ] || continue
+    if git_cwd_in "$wt"; then
+      echo "kept $f: a git process is running in $wt"
+      continue
+    fi
+    [ "$DRY" -eq 1 ] || rm -f "$f"
+    echo "$verb stale $f (empty, ${age}s old, no git process in $wt)"
+  done
+}
+
 need_target() { [ -n "$TARGET" ] || { echo "lanes.sh: no --target and the main worktree is on a detached HEAD" >&2; exit 2; }; }
 
 case "$SUB" in
@@ -988,6 +1071,9 @@ case "$SUB" in
     fi
     [ "$locked" -eq 0 ] || drop_reservations "$NAME" ""
     echo "removed: lane/$NAME"
+    ;;
+  sweep-locks)
+    sweep_locks
     ;;
   doctor)
     set +e; doctor_main; set -e

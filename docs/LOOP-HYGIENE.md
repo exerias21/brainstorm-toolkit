@@ -177,12 +177,20 @@ bash scripts/loop-runner.sh cron-line [--minute M]   # prints one crontab line; 
 bash scripts/loop-runner.sh --lane [--queue X] [--dry-run]
 ```
 - **A run:** checks the runner allowlist (a dead entry files a `_manual_` row and exits 2), sweeps
-  landed `loop-*` lanes and a `.git/index.lock` older than 10 minutes (only where `pgrep` exists;
-  elsewhere it warns), takes the `orchestrator` lease and exits 0 if it is held, then per row
+  landed `loop-*` lanes and stale git `index.lock` files (`lanes.sh sweep-locks`, unless
+  `pipeline.loop.lock_reaper` is false), takes the `orchestrator` lease and exits 0 if it is held, then per row
   (`close-tasks.sh next`, at most `pipeline.loop.max_items`): mark the row `[~]`, open lane
   `loop-<slug>-<attempt>`, start a fresh runner that runs `/sdlc` on the row, and, when it ends green,
   land the lane with `merge-queue.sh`. It ends with one `loop.tick` event and releases the lease, also
   when killed.
+- **Tick lock sweep:** `tick.sh run` calls the same `lanes.sh sweep-locks` after it takes its own
+  lock and before the model tick, so a lock a killed git left behind cannot hold a lane for a day.
+  Where `/proc` shows working directories it removes a lock only when it is empty, over 60 seconds
+  old, and no `git` process runs in that worktree (git in other worktrees does not count);
+  elsewhere the older 10-minute, no-git-anywhere rule stands, and a non-empty lock is only warned
+  about. `merge-queue.sh` also refuses a landing up front (`refused-target-busy`) when the target's
+  folder is locked, and with `pipeline.parallel.gate_timeout_s` a hung gate ends as `tests-timeout`
+  instead of holding the queue.
 - **Git writes:** `/sdlc` and its sub-agents still write nothing. The runner prompt allows one
   `git restore -- TASKS.md`, `git add` and `git commit`, on the runner's own lane branch only;
   `merge-queue.sh` stays the only script that moves the target ref and nothing here pushes. Review the

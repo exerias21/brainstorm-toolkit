@@ -4,6 +4,10 @@ Fill one per writer. The brief is the worker's whole world: it knows only what i
 here, so anything you leave out it will guess. Paste it as the subagent prompt, or save it to
 `.claude/parallel/briefs/<name>.md` and pass it with `runner.sh start <name> --prompt-file`.
 
+The tick's picker (`bash scripts/tick.sh pick --dry-run`) reads the `## You own` section of that
+file: one path or glob per `- ` line, the first word (or the first backticked span) of the line.
+Keep the heading as written, put one glob on each line, and put explanations after it.
+
 ```markdown
 # Brief: @<name>
 

@@ -300,8 +300,32 @@ mkdir -p "$DIR"
 # call's (a refusal before any call, a rotation step that failed).
 rm -f "$DIR/verdict.json"
 LAST_CALL_RC=""
+# A lane or fix-round exit asks the tick to look now instead of at the next cron hour. Opt-in:
+# tick.sh kick does nothing unless the repo's cron already ran `tick.sh run` (<state>/tick.enabled). A failure here never
+# changes this runner's exit code or verdict.
+kick_tick() {
+  case "$SUB" in start|resume|rotate) ;; *) return 0 ;; esac
+  case "$NAME" in tick-*) return 0 ;; esac
+  [ -f "$HERE/tick.sh" ] && [ -f "$STATE/tick.enabled" ] || return 0
+  local cap
+  cap="$("$PY" -c 'import json, sys
+try:
+    v = json.load(open(sys.argv[1], encoding="utf-8"))["pipeline"]["loop"]["kicks_per_hour"]
+except Exception:
+    v = 4
+print(v)' "$PROJ/.claude/project.json" 2>/dev/null | tr -d '\r')" || return 0
+  [ "$cap" != "0" ] || return 0
+  if command -v setsid >/dev/null 2>&1; then
+    setsid nohup bash "$HERE/tick.sh" kick >> "$STATE/tick.log" 2>&1 < /dev/null &
+  else
+    nohup bash "$HERE/tick.sh" kick >> "$STATE/tick.log" 2>&1 < /dev/null &
+  fi
+  disown 2>/dev/null || true
+}
+
 on_exit() {
   local rc=$?
+  kick_tick || true
   # A recorder that crashed before writing the verdict leaves none: write it.
   [ "$rc" = "$LAST_CALL_RC" ] && [ -f "$DIR/verdict.json" ] && return 0
   [ -z "$LAST_CALL_RC" ] && [ "$rc" -eq 0 ] && return 0
