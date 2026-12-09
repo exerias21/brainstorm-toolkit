@@ -80,10 +80,6 @@ Run this when fewer than 2 rows can start and no briefed row is waiting, or when
 - Read, decide and delegate. Hands-on work (a migration, a commit-gate retry, a crawl, a re-land)
   goes to a subagent or a lane: every command's output stays in this context for the rest of the
   session, and one overseer ran 196 commands in 31 hours.
-- At each inbox read, check the context size against your window, not a fixed number. Before the
-  auto-compact point, at a limit the operator set, or right after an unplanned compaction, write a
-  hand-off with `/session-handoff --overseer` and continue in a fresh session: a hand-off keeps what a
-  compaction summary drops. The inbox cursor and queue.md carry the state across.
 - Taking over: when a hand-off is pending (the SessionStart hook says so), read the note, then the
   inbox from the cursor, then `bash scripts/handoff-state.sh overseer-claim`, which logs the
   take-over in the inbox and clears the marker (an exit 1 "no pending overseer hand-off" means it
