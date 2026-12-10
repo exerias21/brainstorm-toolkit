@@ -741,7 +741,7 @@ _TOKEN_BOUNDARY_CHARS = 'A-Za-z0-9-'
 _TOKEN_BOUNDARY_NEG = '[^' + _TOKEN_BOUNDARY_CHARS + ']'
 
 
-def token_hit(candidate, line):
+def token_hit(candidate, line, ignore_case=False):
     """Whole-token match: `candidate` must occupy a complete run of
     `[A-Za-z0-9-]` in `line`, bounded on both sides by something outside
     that class (or start/end of line) -- not merely appear as a bare
@@ -749,13 +749,18 @@ def token_hit(candidate, line):
     regex -- `\\b` sits at a hyphen boundary too, so it would not help)
     still matches a short slug like `model-cap` INSIDE an unrelated longer
     token like `enforce-model-cap.sh`, because `-` and `.` already read as
-    word boundaries to `\\b` even though the slug is embedded, not whole."""
+    word boundaries to `\\b` even though the slug is embedded, not whole.
+
+    `ignore_case` is for a `--row` needle typed by a person or copied by a model, which
+    drifts in case ("wrap-up step 3" for a row that says "Wrap-up step 3:"); a
+    case-sensitive miss there leaves a landed row open with only a no_match to show for it.
+    Envelope slugs stay exact."""
     pattern = (
         r'(?:(?<=' + _TOKEN_BOUNDARY_NEG + r')|\A)'
         + re.escape(candidate)
         + r'(?:(?=' + _TOKEN_BOUNDARY_NEG + r')|\Z)'
     )
-    return re.search(pattern, line) is not None
+    return re.search(pattern, line, re.IGNORECASE if ignore_case else 0) is not None
 
 
 def envelope_slug_candidates(candidates):
@@ -1356,7 +1361,7 @@ def closed_section_hint(bodies, sections, needle):
     another section, as tag_fail extras; {} when there is none."""
     for i, line in enumerate(bodies):
         rm = ROW_RE.match(line)
-        if not rm or rm.group(2) == 'x' or not token_hit(needle, line):
+        if not rm or rm.group(2) == 'x' or not token_hit(needle, line, ignore_case=True):
             continue
         sec = section_for(sections, i)
         if sec is None or 'done' in sec.lower():
@@ -1880,7 +1885,7 @@ def do_tag(args):
             continue
         if open_kind(section_for(sections, i)) is None:
             continue
-        if token_hit(args.row, line):
+        if token_hit(args.row, line, ignore_case=True):
             hits.append(i)
     if not hits:
         extra = closed_section_hint(bodies, sections, args.row)
@@ -1958,7 +1963,7 @@ def do_mark(args):
         rm = ROW_RE.match(line)
         if not rm or rm.group(2) == 'x' or open_kind(section_for(sections, i)) is None:
             continue
-        if token_hit(args.row, line):
+        if token_hit(args.row, line, ignore_case=True):
             hits.append(i)
     if not hits:
         extra = closed_section_hint(bodies, sections, args.row)

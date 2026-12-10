@@ -3425,6 +3425,24 @@ assert_rc "$CT_RC" 0
 [ "$(grep -c '' "$d/TASKS.md")" -eq "$(grep -c $'\r$' "$d/TASKS.md")" ] || fail "a line lost its CR: $(od -c "$d/TASKS.md" | head -20)"
 ok
 
+CASE="close-tasks mark: the --row needle ignores case, and still needs a whole token"
+d="$(ct_dir mk3)"
+printf '## Active / Pending\n- [ ] (P2) Wrap-up step 31: close the tile desk\n- [ ] (P2) tools-gate-wiring follow-up\n\n## Done\n' > "$d/TASKS.md"
+run_ct "$d" mark --file TASKS.md --row "wrap-up step 31" --state done
+assert_rc "$CT_RC" 0
+grep -q -- '- \[x\] (P2) Wrap-up step 31:' "$d/TASKS.md" || fail "a lower-case needle did not close the row: $(cat "$d/TASKS.md")"
+cp "$d/TASKS.md" "$d/before.md"
+run_ct "$d" mark --file TASKS.md --row "Gate-Wiring" --state done
+assert_rc "$CT_RC" 1
+assert_match "$CT_OUT" '"code": "no_match"'
+run_ct "$d" mark --file TASKS.md --row "Commerce-Gate" --state done
+assert_rc "$CT_RC" 1
+cmp -s "$d/TASKS.md" "$d/before.md" || fail "a part-token needle wrote"
+run_ct "$d" mark --file TASKS.md --row "TOOLS-GATE-WIRING" --state active
+assert_rc "$CT_RC" 0
+grep -q -- '- \[~\] (P2) tools-gate-wiring' "$d/TASKS.md" || fail "an upper-case whole-token needle did not match: $(cat "$d/TASKS.md")"
+ok
+
 CASE="close-tasks open_sections: mark and tag refuse a row under another heading with not_open_section; listed in pipeline.tasks.open_sections they accept it, while next and add still ignore that heading"
 d="$(ct_dir os1)"
 printf '## Active / Pending\n\n## Roadmap 2026-10-03\n- [ ] (P1) WP-25 vendor wait\n\n## Done\n' > "$d/TASKS.md"
